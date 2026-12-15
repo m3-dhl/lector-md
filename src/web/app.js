@@ -256,8 +256,10 @@
   $('recentHead').addEventListener('click', () => setRecentOpen(!recentOpen));
   setRecentOpen(recentOpen);
 
+  let lastRecent = [];
   function onRecent(m) {
     const items = Array.isArray(m.items) ? m.items : [];
+    lastRecent = items;
     recentList.replaceChildren();
     for (const it of items) {
       const li = document.createElement('li');
@@ -669,7 +671,35 @@
   const FRONT_MATTER = /^---\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/;
 
   // Se sanea y procesa en un fragmento inerte (nada se descarga) y solo después se inserta en la página.
+  // Pestaña nueva sin texto: en lugar de una vista previa vacía, se ofrece abrir un documento.
+  function startCard() {
+    const card = document.createElement('div');
+    card.className = 'start-card'; // sin h1…h6: no debe salir en el índice
+    card.innerHTML = '<div class="start-title">Documento nuevo</div>' +
+      '<p>Escribe en el editor o abre un documento que ya exista.</p>' +
+      '<button type="button" class="primary">Abrir archivo… <kbd>Ctrl</kbd>+<kbd>O</kbd></button>' +
+      '<div class="start-recent" hidden><div class="start-sub">Recientes</div><ul></ul></div>';
+    card.querySelector('button').addEventListener('click', () => send({ type: 'open' }));
+    const items = lastRecent.slice(0, 5);
+    const ul = card.querySelector('ul');
+    for (const it of items) {
+      const li = document.createElement('li');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.title = it.path;
+      btn.innerHTML = ICON_FILE + '<span class="label"></span><span class="where"></span>';
+      btn.querySelector('.label').textContent = it.name;
+      btn.querySelector('.where').textContent = it.dir;
+      btn.addEventListener('click', () => send({ type: 'openFile', path: it.path }));
+      li.appendChild(btn);
+      ul.appendChild(li);
+    }
+    card.querySelector('.start-recent').hidden = !items.length;
+    return card;
+  }
+
   function paint(t, text) {
+    if (t.untitled && !text.trim()) { t.el.replaceChildren(startCard()); return; }
     let frontMatter = '';
     const fm = text.match(FRONT_MATTER);
     if (fm) { frontMatter = fm[1]; text = text.slice(fm[0].length); }

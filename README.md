@@ -4,6 +4,7 @@ Lector y editor de Markdown para Windows: ligero (~1 MB), una ventana con pesta�
 
 ## Qué
 - Renderiza GitHub Flavored Markdown: tablas, listas de tareas, avisos `> [!NOTE]`, código resaltado y front matter.
+- Recuerda la sesión: al abrirlo vuelven los documentos con los que lo cerraste, en el mismo orden.
 - Pestañas en una sola ventana, reordenables arrastrando, y panel lateral (`Ctrl+B`) con **Índice** del documento y **Árbol** con recientes y carpetas.
 - Editor con vista previa en vivo: respeta la codificación y los saltos de línea, guarda sin dejar archivos a medias y nunca pisa cambios hechos desde otro programa.
 - Recarga sola al cambiar el archivo, tema claro/oscuro, `Ctrl+F` buscar, `Ctrl+P` imprimir.

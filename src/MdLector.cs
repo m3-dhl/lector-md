@@ -17,7 +17,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: System.Reflection.AssemblyTitle("Lector MD")]
 [assembly: System.Reflection.AssemblyProduct("Lector MD")]
-[assembly: System.Reflection.AssemblyVersion("1.6.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.7.0.0")]
 
 namespace MdLector
 {
@@ -102,6 +102,8 @@ namespace MdLector
         static readonly string DataDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MdLector");
         static readonly string WindowFile = Path.Combine(DataDir, "window.txt");
+        static readonly string SessionFile = Path.Combine(DataDir, "session.txt");
+        bool sessionRestored; // solo al primer arranque de la vista, no tras una recarga por error
         static readonly string RecentFile = Path.Combine(DataDir, "recent.txt");
         const int MaxRecent = 10;
         List<string> recent; // documentos abiertos recientemente, el último primero
@@ -187,6 +189,7 @@ namespace MdLector
                 }
             }
             SaveWindow();
+            SaveSession();
         }
 
         void Post(Dictionary<string, object> data)
@@ -443,6 +446,7 @@ namespace MdLector
             {
                 case "ready":
                     ready = true;
+                    if (!sessionRestored) { sessionRestored = true; RestoreSession(pending.Count == 0); }
                     SendRecent();
                     foreach (string p in pending) OpenPath(p, null, null);
                     pending.Clear();
@@ -794,6 +798,7 @@ namespace MdLector
                 dlg.Multiselect = true;
                 dlg.Filter = "Markdown (*.md;*.markdown;*.mdown;*.mkd)|*.md;*.markdown;*.mdown;*.mkd;*.mkdn|Texto (*.txt)|*.txt|Todos los archivos (*.*)|*.*";
                 if (active != null && active.Path != null) dlg.InitialDirectory = Path.GetDirectoryName(active.Path);
+                else if (lastDir != null) dlg.InitialDirectory = lastDir;
                 if (dlg.ShowDialog(this) == DialogResult.OK)
                     foreach (string f in dlg.FileNames) OpenPath(f, null, null);
             }
@@ -1144,6 +1149,62 @@ namespace MdLector
             try { DwmSetWindowAttribute(Handle, 20, ref v, 4); } catch { }
             BackColor = dark ? Color.FromArgb(27, 29, 33) : Color.FromArgb(251, 251, 250);
             if (web != null) web.DefaultBackgroundColor = BackColor;
+        }
+
+        // ---------- sesión: los documentos abiertos al cerrar se reabren al arrancar ----------
+        // session.txt: 1.ª línea, posición de la pestaña activa; después, una ruta por línea en el orden visible.
+        void SaveSession()
+        {
+            try
+            {
+                var ids = new List<int>(tabs.Keys);
+                ids.Sort((x, y) => OrderKey(x).CompareTo(OrderKey(y)));
+                var lines = new List<string> { "-1" };
+                foreach (int id in ids)
+                {
+                    Tab t = tabs[id];
+                    if (t.Path == null) continue; // las pestañas sin guardar no tienen archivo que reabrir
+                    if (t == active) lines[0] = (lines.Count - 1).ToString();
+                    lines.Add(t.Path);
+                }
+                Directory.CreateDirectory(DataDir);
+                File.WriteAllLines(SessionFile, lines.ToArray(), new UTF8Encoding(false));
+            }
+            catch { }
+        }
+
+        void RestoreSession(bool activateSaved)
+        {
+            string[] lines;
+            try { if (!File.Exists(SessionFile)) return; lines = File.ReadAllLines(SessionFile, Encoding.UTF8); }
+            catch { return; }
+            if (lines.Length < 2) return;
+            int saved;
+            if (!int.TryParse(lines[0], out saved)) saved = -1;
+            string activePath = saved >= 0 && saved + 1 < lines.Length ? lines[saved + 1].Trim() : null;
+            var paths = new List<string>();
+            for (int i = 1; i < lines.Length; i++)
+            {
+                string p = lines[i].Trim();
+                // Solo rutas absolutas de Markdown que sigan existiendo; las que faltan se omiten sin avisar.
+                if (p.Length == 0 || !Path.IsPathRooted(p) || !IsMarkdown(p) || paths.Exists(x => SamePath(x, p))) continue;
+                try { if (!File.Exists(p)) continue; } catch { continue; }
+                paths.Add(p);
+            }
+            if (paths.Count == 0) return;
+            int activeIdx = -1; // con archivos en la línea de órdenes, se activa el último de ellos, no la sesión
+            if (activateSaved) activeIdx = Math.Max(0, paths.FindIndex(x => SamePath(x, activePath)));
+            // Reabrir no cuenta como abrir: la lista de recientes se queda como estaba.
+            LoadRecent();
+            var keep = new List<string>(recent);
+            for (int i = 0; i < paths.Count; i++)
+            {
+                var t = new Tab { Id = nextId++ };
+                tabs[t.Id] = t;
+                LoadIntoTab(t, paths[i], false, null, i == activeIdx);
+            }
+            recent = keep;
+            SaveRecent();
         }
 
         void RestoreWindow()
