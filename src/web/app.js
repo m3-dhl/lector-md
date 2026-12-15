@@ -394,8 +394,13 @@
     const tabEl = document.createElement('div');
     tabEl.className = 'tab';
     tabEl.setAttribute('role', 'tab');
+    tabEl.dataset.id = String(id);
     tabEl.innerHTML = '<span class="name"></span><button class="x" title="Cerrar (Ctrl+W)">' + X_ICON + '</button>';
-    tabEl.addEventListener('mousedown', (e) => { if (e.button === 0 && !e.target.closest('.x')) activate(id); });
+    tabEl.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || e.target.closest('.x')) return;
+      activate(id);
+      startDrag(e, tabEl);
+    });
     tabEl.addEventListener('auxclick', (e) => { if (e.button === 1) { e.preventDefault(); closeTab(id); } });
     tabEl.querySelector('.x').addEventListener('click', (e) => { e.stopPropagation(); closeTab(id); });
     tabsBar.appendChild(tabEl);
@@ -436,7 +441,7 @@
     if (t.ta) refreshPreview(t);
     // Con cambios sin guardar, la app pregunta (Guardar / No guardar / Cancelar).
     if (!force && t.dirty) { activate(id); send({ type: 'askClose', tab: id }); return; }
-    const order = [...tabs.keys()];
+    const order = tabOrder();
     const idx = order.indexOf(id);
     clearTimeout(t.timer);
     if (t.ta) t.ta.remove();
@@ -463,8 +468,75 @@
     send({ type: 'activate', tab: 0 });
   }
 
+  /** Ids de las pestañas en el orden en que se ven. */
+  function tabOrder() {
+    return [...tabsBar.children].map((el) => Number(el.dataset.id));
+  }
+
+  function orderChanged() {
+    send({ type: 'order', order: tabOrder().join(',') });
+  }
+
+  // Arrastrar una pestaña la recoloca; las demás se apartan en cuanto cruza su mitad.
+  function startDrag(e, tabEl) {
+    const startX = e.clientX;
+    let dragging = false, moved = false;
+    const move = (ev) => {
+      if (!dragging) {
+        if (Math.abs(ev.clientX - startX) < 5) return;
+        dragging = true;
+        tabEl.classList.add('dragging');
+        document.body.classList.add('tab-drag');
+      }
+      tabEl.style.transform = '';
+      const x = ev.clientX;
+      // Un movimiento rápido puede cruzar varias pestañas de golpe. Siempre se mueve la vecina:
+      // sacar del DOM la pestaña arrastrada le quitaría la captura del puntero y cortaría el arrastre.
+      for (let prev; (prev = tabEl.previousElementSibling) && x < prev.getBoundingClientRect().left + prev.offsetWidth / 2;) {
+        tabsBar.insertBefore(prev, tabEl.nextElementSibling); moved = true;
+      }
+      for (let next; (next = tabEl.nextElementSibling) && x > next.getBoundingClientRect().left + next.offsetWidth / 2;) {
+        tabsBar.insertBefore(next, tabEl); moved = true;
+      }
+      // La pestaña sigue al puntero (desde su hueco actual) sin salirse de la barra.
+      const slot = tabEl.getBoundingClientRect();
+      const bar = tabsBar.getBoundingClientRect();
+      let dx = originLeft + (x - startX) - slot.left;
+      dx = Math.max(bar.left - slot.left, Math.min(bar.right - slot.right, dx));
+      tabEl.style.transform = 'translateX(' + dx + 'px)';
+    };
+    const originLeft = tabEl.getBoundingClientRect().left;
+    const end = () => {
+      tabEl.removeEventListener('pointermove', move);
+      tabEl.removeEventListener('pointerup', end);
+      tabEl.removeEventListener('pointercancel', end);
+      tabEl.removeEventListener('lostpointercapture', end);
+      tabEl.style.transform = '';
+      tabEl.classList.remove('dragging');
+      document.body.classList.remove('tab-drag');
+      if (moved) { tabEl.scrollIntoView({ block: 'nearest', inline: 'nearest' }); orderChanged(); }
+    };
+    tabEl.setPointerCapture(e.pointerId);
+    tabEl.addEventListener('pointermove', move);
+    tabEl.addEventListener('pointerup', end);
+    tabEl.addEventListener('pointercancel', end);
+    tabEl.addEventListener('lostpointercapture', end);
+  }
+
+  // Ctrl+Mayús+RePág / AvPág: mueve la pestaña activa una posición.
+  function moveActive(step) {
+    const t = tabs.get(active);
+    if (!t) return;
+    const el = t.tabEl;
+    if (step < 0 && el.previousElementSibling) tabsBar.insertBefore(el, el.previousElementSibling);
+    else if (step > 0 && el.nextElementSibling) tabsBar.insertBefore(el.nextElementSibling, el);
+    else return;
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    orderChanged();
+  }
+
   function cycle(step) {
-    const order = [...tabs.keys()];
+    const order = tabOrder();
     if (order.length < 2) return;
     const i = order.indexOf(active);
     activate(order[(i + step + order.length) % order.length]);
@@ -933,11 +1005,13 @@
     else if (e.ctrlKey && !e.shiftKey && (k === 'n' || k === 't')) { e.preventDefault(); newDoc(); }
     else if (e.ctrlKey && (k === 'w' || k === 'f4')) { e.preventDefault(); if (active !== null) closeTab(active); else send({ type: 'close' }); }
     else if (e.ctrlKey && k === 'tab') { e.preventDefault(); cycle(e.shiftKey ? -1 : 1); }
+    else if (e.ctrlKey && e.shiftKey && k === 'pagedown') { e.preventDefault(); moveActive(1); }
+    else if (e.ctrlKey && e.shiftKey && k === 'pageup') { e.preventDefault(); moveActive(-1); }
     else if (e.ctrlKey && k === 'pagedown') { e.preventDefault(); cycle(1); }
     else if (e.ctrlKey && k === 'pageup') { e.preventDefault(); cycle(-1); }
     else if (e.ctrlKey && !e.shiftKey && /^[1-9]$/.test(k)) {
       e.preventDefault();
-      const order = [...tabs.keys()];
+      const order = tabOrder();
       const target = k === '9' ? order[order.length - 1] : order[Number(k) - 1];
       if (target !== undefined) activate(target);
     }

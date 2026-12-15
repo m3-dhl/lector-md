@@ -4,7 +4,7 @@ Lector y editor de Markdown para Windows: ligero (~1 MB), una ventana con pesta�
 
 ## Qué
 - Renderiza GitHub Flavored Markdown: tablas, listas de tareas, avisos `> [!NOTE]`, código resaltado y front matter.
-- Pestañas en una sola ventana y panel lateral (`Ctrl+B`) con **Índice** del documento y **Árbol** con recientes y carpetas.
+- Pestañas en una sola ventana, reordenables arrastrando, y panel lateral (`Ctrl+B`) con **Índice** del documento y **Árbol** con recientes y carpetas.
 - Editor con vista previa en vivo: respeta la codificación y los saltos de línea, guarda sin dejar archivos a medias y nunca pisa cambios hechos desde otro programa.
 - Recarga sola al cambiar el archivo, tema claro/oscuro, `Ctrl+F` buscar, `Ctrl+P` imprimir.
 - C# (.NET Framework 4.8) + WebView2, ya incluidos en Windows 10/11. Arranca en ~0,6 s y usa ~110 MB.
@@ -21,7 +21,7 @@ Lector y editor de Markdown para Windows: ligero (~1 MB), una ventana con pesta�
 ```
 Se instala sin permisos de administrador en `%LOCALAPPDATA%\Programs\MdLector`. Se desinstala desde *Configuración → Aplicaciones instaladas*.
 
-Atajos: `Ctrl+N` nuevo · `Ctrl+E` editar · `Ctrl+S` guardar (`Ctrl+Mayús+S` como) · `Ctrl+O` abrir · `Ctrl+W` cerrar pestaña · `Ctrl+Tab` cambiar · `Alt+←` atrás · `F5` recargar.
+Atajos: `Ctrl+N` nuevo · `Ctrl+E` editar · `Ctrl+S` guardar (`Ctrl+Mayús+S` como) · `Ctrl+O` abrir · `Ctrl+W` cerrar pestaña · `Ctrl+Tab` cambiar · `Ctrl+Mayús+RePág/AvPág` mover pestaña (o arrástrala) · `Alt+←` atrás · `F5` recargar.
 
 Licencia: [MIT](LICENSE).
 

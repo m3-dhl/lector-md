@@ -17,7 +17,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: System.Reflection.AssemblyTitle("Lector MD")]
 [assembly: System.Reflection.AssemblyProduct("Lector MD")]
-[assembly: System.Reflection.AssemblyVersion("1.5.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.6.0.0")]
 
 namespace MdLector
 {
@@ -113,6 +113,7 @@ namespace MdLector
         readonly HashSet<int> dirty = new HashSet<int>();
         readonly System.Windows.Forms.Timer reloadTimer = new System.Windows.Forms.Timer { Interval = 250 };
         readonly List<string> pending = new List<string>();
+        readonly List<int> tabOrder = new List<int>(); // orden visible de las pestañas, según la página
         readonly HashSet<int> unsaved = new HashSet<int>(); // pestañas con cambios sin guardar
         int nextId = 1;
         Tab active;
@@ -323,7 +324,7 @@ namespace MdLector
             if (e.ProcessFailedKind != CoreWebView2ProcessFailedKind.RenderProcessExited) return;
             bool lost = unsaved.Count > 0;
             var ids = new List<int>(tabs.Keys);
-            ids.Sort();
+            ids.Sort((x, y) => OrderKey(x).CompareTo(OrderKey(y)));
             foreach (int id in ids)
             {
                 Tab t = tabs[id];
@@ -331,6 +332,7 @@ namespace MdLector
                 if (t.Watcher != null) { t.Watcher.EnableRaisingEvents = false; t.Watcher.Dispose(); }
             }
             tabs.Clear();
+            tabOrder.Clear();
             dirty.Clear();
             unsaved.Clear();
             active = null;
@@ -446,6 +448,11 @@ namespace MdLector
                     pending.Clear();
                     break;
                 case "open": ShowOpenDialog(); break;
+                case "order":
+                    tabOrder.Clear();
+                    foreach (string part in Str(msg, "order").Split(','))
+                        if (int.TryParse(part, out id)) tabOrder.Add(id);
+                    break;
                 case "activate":
                     active = tab;
                     UpdateTitle();
@@ -505,6 +512,13 @@ namespace MdLector
                         Post(new Dictionary<string, object> { { "type", "closeTabNow" }, { "tab", tab.Id } });
                     break;
             }
+        }
+
+        // Posición visible de una pestaña; las que la página aún no ha ordenado van al final, por antigüedad.
+        long OrderKey(int id)
+        {
+            int i = tabOrder.IndexOf(id);
+            return i >= 0 ? i : (long)int.MaxValue + id;
         }
 
         static string DisplayName(Tab tab)
