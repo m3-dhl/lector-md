@@ -17,7 +17,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: System.Reflection.AssemblyTitle("Lector MD")]
 [assembly: System.Reflection.AssemblyProduct("Lector MD")]
-[assembly: System.Reflection.AssemblyVersion("1.8.1.0")]
+[assembly: System.Reflection.AssemblyVersion("1.8.2.0")]
 
 namespace MdLector
 {
@@ -126,6 +126,8 @@ namespace MdLector
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
         [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
         [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+        [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr h);
+        [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
 
         public ReaderForm(string[] args, bool serve)
         {
@@ -180,6 +182,13 @@ namespace MdLector
             };
             Load += async delegate { await Init(); };
             FormClosing += OnClosing;
+            // Si cambian los monitores con la ventana abierta, la barra de título puede quedar fuera.
+            EventHandler display = delegate
+            {
+                if (IsHandleCreated && !IsDisposed) BeginInvoke((Action)KeepTitleOnScreen);
+            };
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged += display;
+            FormClosed += delegate { Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= display; };
         }
 
         void OnClosing(object sender, FormClosingEventArgs e)
@@ -1227,6 +1236,47 @@ namespace MdLector
                 return v is int && (int)v == 0;
             }
             catch { return false; }
+        }
+
+        // ---------- la barra de título nunca por encima del borde superior ----------
+        // Con ella fuera de la pantalla la ventana no se puede arrastrar. Se corrige antes de que se mueva
+        // (arrastre, Windows recolocándola, otro programa) y al cambiar la disposición de monitores.
+        const int WM_WINDOWPOSCHANGING = 0x0046;
+        const uint SWP_NOSIZE = 0x0001, SWP_NOMOVE = 0x0002;
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct WINDOWPOS { public IntPtr hwnd, hwndInsertAfter; public int x, y, cx, cy; public uint flags; }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WM_WINDOWPOSCHANGING && m.LParam != IntPtr.Zero && !IsZoomed(Handle) && !IsIconic(Handle))
+            {
+                var wp = (WINDOWPOS)Marshal.PtrToStructure(m.LParam, typeof(WINDOWPOS));
+                if ((wp.flags & SWP_NOMOVE) == 0)
+                {
+                    bool sized = (wp.flags & SWP_NOSIZE) == 0;
+                    int y = SafeTop(new Rectangle(wp.x, wp.y, sized ? wp.cx : Width, sized ? wp.cy : Height));
+                    if (y != wp.y) { wp.y = y; Marshal.StructureToPtr(wp, m.LParam, false); }
+                }
+            }
+            base.WndProc(ref m);
+        }
+
+        // El borde superior (en el centro de la ventana) debe caer dentro del área de trabajo de algún monitor;
+        // si no, se baja hasta el borde superior del monitor que más la contiene. Solo se corrige hacia abajo.
+        static int SafeTop(Rectangle r)
+        {
+            var top = new Point(r.X + r.Width / 2, r.Y);
+            foreach (Screen s in Screen.AllScreens) if (s.WorkingArea.Contains(top)) return r.Y;
+            Rectangle wa = Screen.FromRectangle(r).WorkingArea;
+            return r.Y < wa.Top ? wa.Top : r.Y;
+        }
+
+        void KeepTitleOnScreen()
+        {
+            if (IsDisposed || WindowState != FormWindowState.Normal) return;
+            int y = SafeTop(Bounds);
+            if (y != Top) Top = y;
         }
 
         void SetDarkTitle(bool dark)
