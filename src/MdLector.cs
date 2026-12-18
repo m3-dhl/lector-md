@@ -17,7 +17,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: System.Reflection.AssemblyTitle("Lector MD")]
 [assembly: System.Reflection.AssemblyProduct("Lector MD")]
-[assembly: System.Reflection.AssemblyVersion("1.8.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.8.1.0")]
 
 namespace MdLector
 {
@@ -1311,6 +1311,14 @@ namespace MdLector
                 bool visible = false;
                 foreach (Screen s in Screen.AllScreens) if (s.WorkingArea.IntersectsWith(r)) visible = true;
                 if (!visible || r.Width < 300 || r.Height < 200) return;
+                // Tocar una pantalla no basta: si la barra de título queda fuera (otra disposición de monitores,
+                // otra resolución, el portátil sin la base), la ventana no se puede mover. Se encaja entera en el
+                // área de trabajo del monitor que más la contiene.
+                Rectangle wa = Screen.FromRectangle(r).WorkingArea;
+                r.Width = Math.Min(r.Width, wa.Width);
+                r.Height = Math.Min(r.Height, wa.Height);
+                r.X = Math.Max(wa.Left, Math.Min(r.X, wa.Right - r.Width));
+                r.Y = Math.Max(wa.Top, Math.Min(r.Y, wa.Bottom - r.Height));
                 StartPosition = FormStartPosition.Manual;
                 Bounds = r;
                 if (p.Length > 4 && p[4] == "1") WindowState = FormWindowState.Maximized;
