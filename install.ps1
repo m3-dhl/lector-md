@@ -44,6 +44,14 @@ if ($Uninstall) {
 $src = Join-Path $PSScriptRoot 'out'
 Close-Lector
 New-Item -ItemType Directory -Force $dest | Out-Null
+# Se quitan los archivos de versiones anteriores que la nueva ya no trae (copiar encima no los borra).
+$srcFull = (Resolve-Path $src).Path.TrimEnd('\')
+$keep = @{ 'install.ps1' = $true }
+Get-ChildItem $srcFull -Recurse -File | ForEach-Object { $keep[$_.FullName.Substring($srcFull.Length + 1).ToLower()] = $true }
+Get-ChildItem $dest -Recurse -File | Where-Object { -not $keep[$_.FullName.Substring($dest.Length + 1).ToLower()] } |
+  Remove-Item -Force -ErrorAction SilentlyContinue
+Get-ChildItem $dest -Recurse -Directory | Sort-Object { $_.FullName.Length } -Descending |
+  Where-Object { -not (Get-ChildItem $_.FullName -Force) } | Remove-Item -Force -ErrorAction SilentlyContinue
 Copy-Item "$src\*" $dest -Recurse -Force
 Copy-Item $PSCommandPath (Join-Path $dest 'install.ps1') -Force
 # Quitar la marca de "descargado de Internet" que hereda el zip de la release

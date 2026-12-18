@@ -17,7 +17,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: System.Reflection.AssemblyTitle("Lector MD")]
 [assembly: System.Reflection.AssemblyProduct("Lector MD")]
-[assembly: System.Reflection.AssemblyVersion("1.8.2.0")]
+[assembly: System.Reflection.AssemblyVersion("1.8.3.0")]
 
 namespace MdLector
 {
@@ -141,6 +141,7 @@ namespace MdLector
             BackColor = dark ? Color.FromArgb(27, 29, 33) : Color.FromArgb(251, 251, 250);
 
             // El motor arranca ya, en paralelo con la creación de la ventana.
+            if (serve) CleanProfile(); // solo la primera instancia: la otra (si la hay) tiene el perfil en uso
             envTask = CreateEnvironment();
 
             web = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = BackColor };
@@ -258,11 +259,33 @@ namespace MdLector
         // ---------- motor ----------
         // Menos procesos y memoria; sin servicios de red que un lector local no necesita.
         const string BrowserArgs =
-            "--disable-gpu --in-process-gpu --renderer-process-limit=1 " +
+            "--disable-gpu --in-process-gpu --renderer-process-limit=1 --disable-gpu-shader-disk-cache " +
             "--enable-features=NetworkServiceInProcess2 " +
             "--disable-background-networking --disable-component-update " +
             "--auth-server-allowlist=_ " + // nunca enviar credenciales de Windows (NTLM/Kerberos) a ningún servidor
             "--disable-features=msSmartScreenProtection,AutofillServerCommunication,OptimizationHints,Translate,SpareRendererForSitePerProcess";
+
+        // Restos del perfil que un lector local no usa: componentes descargados antes de desactivar su
+        // actualización (vídeo protegido, filtros, voz, guiones), informes de fallo y cachés de gráficos.
+        // Ya no se vuelven a llenar; se borran antes de arrancar el motor. Si no existen, solo cuesta mirarlo.
+        static readonly string[] ProfileJunk = {
+            "WidevineCdm", "component_crx_cache", "extensions_crx_cache", "Subresource Filter", "Speech Recognition",
+            "hyphen-data", @"Crashpad\reports", "GrShaderCache", "ShaderCache", "GPUPersistentCache",
+            @"Default\GPUCache", @"Default\DawnGraphiteCache", @"Default\DawnWebGPUCache" };
+
+        static void CleanProfile()
+        {
+            string ebw = Path.Combine(DataDir, @"WebView2\EBWebView");
+            foreach (string d in ProfileJunk)
+            {
+                try
+                {
+                    string full = Path.Combine(ebw, d);
+                    if (Directory.Exists(full)) Directory.Delete(full, true);
+                }
+                catch { }
+            }
+        }
 
         static Task<CoreWebView2Environment> CreateEnvironment()
         {
