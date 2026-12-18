@@ -698,8 +698,26 @@
     return card;
   }
 
+  // Pestaña cuyo archivo ya no existe (se ha borrado o movido): nombre en rojo y aviso en la información.
+  function setMissing(t, missing) {
+    t.missing = !!missing;
+    t.tabEl.classList.toggle('missing', t.missing);
+    t.tabEl.title = t.path + (t.missing ? '\nYa no existe en el disco' : '');
+  }
+
+  // Sesión restaurada con un archivo que ya no está: no hay texto que mostrar.
+  function missingCard(t) {
+    const card = document.createElement('div');
+    card.className = 'start-card'; // sin h1…h6: no debe salir en el índice
+    card.innerHTML = '<div class="start-title">El archivo ya no existe</div><p class="missing-path"></p>' +
+      '<p>Se ha borrado o movido desde la última vez. Si vuelve a aparecer en esa ruta, se abrirá aquí.</p>';
+    card.querySelector('p').textContent = t.path;
+    return card;
+  }
+
   function paint(t, text) {
     if (t.untitled && !text.trim()) { t.el.replaceChildren(startCard()); return; }
+    if (t.missing && !text) { t.el.replaceChildren(missingCard(t)); return; }
     let frontMatter = '';
     const fm = text.match(FRONT_MATTER);
     if (fm) { frontMatter = fm[1]; text = text.slice(fm[0].length); }
@@ -717,6 +735,7 @@
     t.base = msg.base;
     t.dir = msg.dir;
     t.canBack = !!msg.canBack;
+    if (!navigated && t.missing !== !!msg.missing) setMissing(t, msg.missing);
 
     if (!navigated && t.dirty) {
       // Lo que estás escribiendo nunca se pisa: si el disco trae otra cosa, se avisa.
@@ -735,7 +754,7 @@
     t.name = msg.name;
     t.path = msg.path;
     t.tabEl.querySelector('.name').textContent = msg.name;
-    t.tabEl.title = msg.path;
+    setMissing(t, msg.missing);
     if (msg.untitled) {
       // Pestaña nueva en blanco: directamente a escribir.
       t.untitled = true;
@@ -877,7 +896,7 @@
   function save(t, then, saveAs) {
     if (!t) return;
     if (t.ta) refreshPreview(t);
-    if (!t.dirty && !then && !saveAs && !t.untitled) { toast('Sin cambios que guardar'); return; }
+    if (!t.dirty && !then && !saveAs && !t.untitled && !t.missing) { toast('Sin cambios que guardar'); return; }
     t.pendingSave = t.source;
     send({ type: 'save', tab: t.id, text: t.eol === '\n' ? t.source : t.source.replace(/\n/g, t.eol),
       then: then || '', saveAs: !!saveAs });
@@ -1115,6 +1134,7 @@
       else if (m && m.type === 'saveTab') save(tabs.get(m.tab), m.then);
       else if (m && m.type === 'saveAll') saveAll();
       else if (m && m.type === 'closeTabNow') closeTab(m.tab, true);
+      else if (m && m.type === 'missing' && tabs.has(m.tab)) setMissing(tabs.get(m.tab), m.missing);
     });
   }
   applyTheme();

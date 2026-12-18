@@ -17,7 +17,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: System.Reflection.AssemblyTitle("Lector MD")]
 [assembly: System.Reflection.AssemblyProduct("Lector MD")]
-[assembly: System.Reflection.AssemblyVersion("1.7.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.8.0.0")]
 
 namespace MdLector
 {
@@ -91,6 +91,7 @@ namespace MdLector
         public DateTime DiskTime;     // último estado del disco leído o escrito (evita recargas inútiles)
         public long DiskLen;
         public string Name;           // nombre de una pestaña sin archivo ("Sin título")
+        public bool Missing;          // su archivo ya no existe en el disco (nombre en rojo)
         public string Host { get { return "t" + Id + ".mdlector"; } }
     }
 
@@ -148,6 +149,7 @@ namespace MdLector
                 reloadTimer.Stop();
                 var ids = new List<int>(dirty);
                 dirty.Clear();
+                var gone = new List<Tab>();
                 foreach (int id in ids)
                 {
                     Tab t;
@@ -156,12 +158,21 @@ namespace MdLector
                     try
                     {
                         var fi = new FileInfo(t.Path);
-                        if (fi.Exists && t.Retries == 0 && fi.LastWriteTimeUtc == t.DiskTime && fi.Length == t.DiskLen) continue;
+                        if (!fi.Exists)
+                        {
+                            // Borrado, movido o renombrado: la pestaña conserva el texto y se avisa.
+                            t.Retries = 0;
+                            if (!t.Missing) gone.Add(t);
+                            continue;
+                        }
+                        if (!t.Missing && t.Retries == 0 && fi.LastWriteTimeUtc == t.DiskTime && fi.Length == t.DiskLen) continue;
                     }
                     catch { }
                     LoadIntoTab(t, t.Path, true, null, false);
                 }
+                if (gone.Count > 0) ReportMissing(gone);
             };
+            Activated += delegate { if (goneQueue.Count > 0) BeginInvoke((Action)ShowMissing); };
             HandleCreated += delegate
             {
                 SetDarkTitle(dark);
@@ -626,6 +637,7 @@ namespace MdLector
                 }
                 WriteAtomic(path, Encode(tab, text));
                 if (moved) { tab.Path = path; Watch(tab); AddRecent(path); }
+                else if (tab.Missing) { SetMissing(tab, false); Watch(tab); } // se ha vuelto a crear
                 SetStamp(tab);
                 unsaved.Remove(tab.Id);
                 res["ok"] = true;
@@ -864,7 +876,7 @@ namespace MdLector
                 return;
             }
 
-            var c = web.CoreWebView2;
+            if (tab.Missing) tab.Missing = false; // ha vuelto a aparecer (o la pestaña abre otro archivo)
             string dir = Path.GetDirectoryName(path);
             lastDir = dir;
             // URL virtual de la pestaña = ruta desde la raíz de la unidad (o recurso compartido), para que
@@ -882,6 +894,12 @@ namespace MdLector
             if (!keepBase) tab.Enc = enc;
             SetStamp(tab, !keepBase);
             if (!keepScroll) AddRecent(path);
+            PostDoc(tab, path, text, keepScroll, hash, activate);
+        }
+
+        void PostDoc(Tab tab, string path, string text, bool keepScroll, string hash, bool activate)
+        {
+            string dir = Path.GetDirectoryName(path), root = tab.Root;
             var segs = new List<string>();
             foreach (string s in dir.Substring(root.Length).Split(new[] { '\\' }, StringSplitOptions.RemoveEmptyEntries))
                 segs.Add(Uri.EscapeDataString(s));
@@ -899,7 +917,75 @@ namespace MdLector
             data["canBack"] = tab.History.Count > 0;
             data["hash"] = hash ?? "";
             data["activate"] = activate;
-            c.PostWebMessageAsJson(json.Serialize(data));
+            data["missing"] = tab.Missing;
+            Post(data);
+        }
+
+        // ---------- archivos que ya no existen ----------
+        // Como en Notepad++: la pestaña se queda con su texto, el nombre se pinta en rojo y se pregunta
+        // una sola vez (con la ventana delante) si se mantiene abierta. Guardar vuelve a crear el archivo.
+        readonly List<Tab> goneQueue = new List<Tab>();
+        bool showingMissing;
+
+        void SetMissing(Tab tab, bool missing)
+        {
+            tab.Missing = missing;
+            Post(new Dictionary<string, object> { { "type", "missing" }, { "tab", tab.Id }, { "missing", missing } });
+        }
+
+        void ReportMissing(List<Tab> gone)
+        {
+            foreach (Tab t in gone)
+            {
+                if (!t.Missing) SetMissing(t, true);
+                if (!goneQueue.Contains(t)) goneQueue.Add(t);
+            }
+            if (Form.ActiveForm == this) BeginInvoke((Action)ShowMissing);
+        }
+
+        void ShowMissing()
+        {
+            if (showingMissing) return;
+            showingMissing = true;
+            try
+            {
+                while (goneQueue.Count > 0)
+                {
+                    var list = goneQueue.FindAll(t => tabs.ContainsKey(t.Id) && t.Missing);
+                    goneQueue.Clear();
+                    if (list.Count == 0) break;
+                    bool anyUnsaved = list.Exists(t => unsaved.Contains(t.Id));
+                    var sb = new StringBuilder();
+                    if (list.Count == 1)
+                        sb.Append("«" + DisplayName(list[0]) + "» ya no existe en el disco.\n\n" + list[0].Path +
+                            "\n\n¿Mantenerlo abierto en el lector?");
+                    else
+                    {
+                        sb.Append("Estos documentos ya no existen en el disco:\n");
+                        foreach (Tab t in list) sb.Append("\n•  " + t.Path);
+                        sb.Append("\n\n¿Mantenerlos abiertos en el lector?");
+                    }
+                    sb.Append(anyUnsaved
+                        ? "\n\nLos que tienen cambios sin guardar se mantienen siempre. Al guardar, el archivo se vuelve a crear."
+                        : "\n\nAl guardar, el archivo se vuelve a crear.");
+                    var r = MessageBox.Show(this, sb.ToString(), "Lector MD", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                    if (r != DialogResult.No) continue;
+                    foreach (Tab t in list)
+                        if (tabs.ContainsKey(t.Id) && t.Missing && !unsaved.Contains(t.Id))
+                            Post(new Dictionary<string, object> { { "type", "closeTabNow" }, { "tab", t.Id } });
+                }
+            }
+            finally { showingMissing = false; }
+        }
+
+        // Pestaña de la sesión cuyo archivo ya no está: se abre vacía, marcada y vigilando por si vuelve.
+        void OpenMissing(Tab tab, string path, bool activate)
+        {
+            tab.Path = path;
+            tab.Root = Path.GetPathRoot(path);
+            tab.Missing = true;
+            Watch(tab);
+            PostDoc(tab, path, "", false, null, activate);
         }
 
         // ---------- recientes ----------
@@ -1019,6 +1105,7 @@ namespace MdLector
                 FileSystemEventHandler h = delegate { dirty.Add(id); reloadTimer.Stop(); reloadTimer.Start(); };
                 w.Changed += h;
                 w.Created += h;
+                w.Deleted += h;
                 w.Renamed += delegate { dirty.Add(id); reloadTimer.Stop(); reloadTimer.Start(); };
                 w.EnableRaisingEvents = true;
                 tab.Watcher = w;
@@ -1186,9 +1273,9 @@ namespace MdLector
             for (int i = 1; i < lines.Length; i++)
             {
                 string p = lines[i].Trim();
-                // Solo rutas absolutas de Markdown que sigan existiendo; las que faltan se omiten sin avisar.
+                // Solo rutas absolutas de Markdown; las que ya no existen se abren marcadas y se avisa.
                 if (p.Length == 0 || !Path.IsPathRooted(p) || !IsMarkdown(p) || paths.Exists(x => SamePath(x, p))) continue;
-                try { if (!File.Exists(p)) continue; } catch { continue; }
+                try { Path.GetFullPath(p); } catch { continue; }
                 paths.Add(p);
             }
             if (paths.Count == 0) return;
@@ -1197,14 +1284,19 @@ namespace MdLector
             // Reabrir no cuenta como abrir: la lista de recientes se queda como estaba.
             LoadRecent();
             var keep = new List<string>(recent);
+            var gone = new List<Tab>();
             for (int i = 0; i < paths.Count; i++)
             {
                 var t = new Tab { Id = nextId++ };
                 tabs[t.Id] = t;
-                LoadIntoTab(t, paths[i], false, null, i == activeIdx);
+                bool exists;
+                try { exists = File.Exists(paths[i]); } catch { exists = false; }
+                if (exists) LoadIntoTab(t, paths[i], false, null, i == activeIdx);
+                else { OpenMissing(t, paths[i], i == activeIdx); gone.Add(t); }
             }
             recent = keep;
             SaveRecent();
+            if (gone.Count > 0) ReportMissing(gone);
         }
 
         void RestoreWindow()

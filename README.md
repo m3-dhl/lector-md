@@ -7,7 +7,7 @@ Lector y editor de Markdown para Windows: ligero (~1 MB), una ventana con pesta�
 - Recuerda la sesión: al abrirlo vuelven los documentos con los que lo cerraste, en el mismo orden.
 - Pestañas en una sola ventana, reordenables arrastrando, y panel lateral (`Ctrl+B`) con **Índice** del documento y **Árbol** con recientes y carpetas.
 - Editor con vista previa en vivo: respeta la codificación y los saltos de línea, guarda sin dejar archivos a medias y nunca pisa cambios hechos desde otro programa.
-- Recarga sola al cambiar el archivo, tema claro/oscuro, `Ctrl+F` buscar, `Ctrl+P` imprimir.
+- Recarga sola al cambiar el archivo y avisa si se borra o se mueve (su pestaña se queda, con el nombre en rojo), tema claro/oscuro, `Ctrl+F` buscar, `Ctrl+P` imprimir.
 - C# (.NET Framework 4.8) + WebView2, ya incluidos en Windows 10/11. Arranca en ~0,6 s y usa ~110 MB.
 - Seguro ante documentos hostiles: sin scripts (CSP + DOMPurify), los enlaces nunca ejecutan programas, no se sale de la unidad ni salta a `\\servidor`, imágenes externas solo bajo demanda.
 
