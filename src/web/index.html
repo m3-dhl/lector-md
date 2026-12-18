@@ -67,10 +67,15 @@
 
     <div id="browse">
       <section id="places" class="section">
-        <button type="button" id="placesHead" class="section-head" aria-expanded="true" aria-controls="placesList">
-          <svg class="chev" viewBox="0 0 12 12"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg>Lugares
-        </button>
+        <div class="section-bar">
+          <button type="button" id="placesHead" class="section-head" aria-expanded="true" aria-controls="placesList">
+            <svg class="chev" viewBox="0 0 12 12"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg>Lugares
+          </button>
+        </div>
         <ul id="placesList" class="tree"></ul>
+        <button type="button" class="add-place" id="placeAdd">
+          <svg viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"/></svg>Añadir carpeta…
+        </button>
       </section>
 
       <section id="recent" class="section" hidden>
@@ -82,8 +87,8 @@
       </section>
 
       <section id="folder" class="section">
-        <div class="tree-head">
-          <div class="crumbs" id="crumbs" role="navigation" aria-label="Carpeta mostrada"></div>
+        <div class="section-bar">
+          <span class="section-title">Carpeta</span>
           <button class="icon sm" id="treePin" title="Fijar esta carpeta en Lugares" aria-pressed="false">
             <svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.8l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg>
           </button>
@@ -96,6 +101,12 @@
           <button class="icon sm" id="treeExplore" title="Abrir en el Explorador de Windows">
             <svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg>
           </button>
+        </div>
+        <div class="locbar">
+          <button class="icon xs" id="treeUp" title="Subir a la carpeta superior">
+            <svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+          </button>
+          <div class="crumbs" id="crumbs" role="navigation" aria-label="Ruta de la carpeta: haz clic en un tramo para ir a él"></div>
         </div>
         <ul id="tree" class="tree" role="tree" aria-label="Carpetas y documentos"></ul>
       </section>

@@ -17,7 +17,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: System.Reflection.AssemblyTitle("Lector MD")]
 [assembly: System.Reflection.AssemblyProduct("Lector MD")]
-[assembly: System.Reflection.AssemblyVersion("1.9.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.9.1.0")]
 
 namespace MdLector
 {
@@ -526,6 +526,7 @@ namespace MdLector
                     if (tab != null && tab.Path != null) Explorer("/select,\"" + tab.Path + "\"");
                     break;
                 case "listDir": SendDir(Str(msg, "path"), Str(msg, "req")); break;
+                case "pickFolder": PickFolder(Str(msg, "path")); break;
                 case "index": SendIndex(Str(msg, "path"), Str(msg, "req"), Str(msg, "force") == "True"); break;
                 case "openFile":
                     string of = Str(msg, "path");
@@ -781,18 +782,100 @@ namespace MdLector
         static readonly DateTime Epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
         // Lugares fijos del panel (las carpetas que fija el usuario las guarda la página).
+        // Mismo orden que el panel del Explorador de Windows.
         void SendPlaces()
         {
             var items = new List<object>();
             var known = new[] {
-                Tuple.Create(Environment.SpecialFolder.MyDocuments, "Documentos"),
-                Tuple.Create(Environment.SpecialFolder.DesktopDirectory, "Escritorio") };
+                Tuple.Create(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Escritorio"),
+                Tuple.Create(KnownFolder(new Guid("374DE290-123F-4565-9164-39C4925E467B")), "Descargas"),
+                Tuple.Create(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Documentos") };
             foreach (var k in known)
-            {
-                string p = Environment.GetFolderPath(k.Item1);
-                if (!string.IsNullOrEmpty(p)) items.Add(new Dictionary<string, object> { { "name", k.Item2 }, { "path", p } });
-            }
+                if (!string.IsNullOrEmpty(k.Item1)) items.Add(new Dictionary<string, object> { { "name", k.Item2 }, { "path", k.Item1 } });
             Post(new Dictionary<string, object> { { "type", "places" }, { "items", items } });
+        }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        static extern int SHGetKnownFolderPath([MarshalAs(UnmanagedType.LPStruct)] Guid id, uint flags, IntPtr token, out IntPtr path);
+
+        // Carpetas que .NET Framework no conoce (Descargas): se pregunta a Windows, que sabe si el usuario la movió.
+        static string KnownFolder(Guid id)
+        {
+            IntPtr p;
+            if (SHGetKnownFolderPath(id, 0, IntPtr.Zero, out p) != 0) return null;
+            try { return Marshal.PtrToStringUni(p); } finally { Marshal.FreeCoTaskMem(p); }
+        }
+
+        // ---------- elegir carpeta (diálogo moderno de Windows) ----------
+        [ComImport, Guid("DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7")] class FileOpenDialogCom { }
+
+        [ComImport, Guid("42f85136-db7e-439c-85f1-e4075d135fc8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IFileDialog
+        {
+            [PreserveSig] int Show(IntPtr parent);
+            void SetFileTypes(uint count, IntPtr types);
+            void SetFileTypeIndex(uint index);
+            void GetFileTypeIndex(out uint index);
+            void Advise(IntPtr events, out uint cookie);
+            void Unadvise(uint cookie);
+            void SetOptions(uint fos);
+            void GetOptions(out uint fos);
+            void SetDefaultFolder(IShellItem item);
+            void SetFolder(IShellItem item);
+            void GetFolder(out IShellItem item);
+            void GetCurrentSelection(out IShellItem item);
+            void SetFileName([MarshalAs(UnmanagedType.LPWStr)] string name);
+            void GetFileName(out IntPtr name);
+            void SetTitle([MarshalAs(UnmanagedType.LPWStr)] string title);
+            void SetOkButtonLabel([MarshalAs(UnmanagedType.LPWStr)] string label);
+            void SetFileNameLabel([MarshalAs(UnmanagedType.LPWStr)] string label);
+            void GetResult(out IShellItem item);
+        }
+
+        [ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IShellItem
+        {
+            void BindToHandler(IntPtr pbc, ref Guid bhid, ref Guid riid, out IntPtr ppv);
+            void GetParent(out IShellItem parent);
+            void GetDisplayName(uint sigdn, [MarshalAs(UnmanagedType.LPWStr)] out string name);
+            void GetAttributes(uint mask, out uint attribs);
+            void Compare(IShellItem other, uint hint, out int order);
+        }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
+        static extern void SHCreateItemFromParsingName(string path, IntPtr pbc, [MarshalAs(UnmanagedType.LPStruct)] Guid riid, out IShellItem item);
+
+        const uint FosPickFolders = 0x20, FosForceFileSystem = 0x40, FosPathMustExist = 0x800;
+        const uint SigdnFileSysPath = 0x80058000;
+
+        // La ruta la elige la persona en el diálogo de Windows; la página solo recibe el resultado.
+        void PickFolder(string start)
+        {
+            string chosen = null;
+            IFileDialog dlg = null;
+            try
+            {
+                dlg = (IFileDialog)new FileOpenDialogCom();
+                dlg.SetOptions(FosPickFolders | FosForceFileSystem | FosPathMustExist);
+                dlg.SetTitle("Añadir carpeta a Lugares");
+                dlg.SetOkButtonLabel("Añadir");
+                if (!string.IsNullOrEmpty(start) && Directory.Exists(start))
+                {
+                    IShellItem folder;
+                    SHCreateItemFromParsingName(start, IntPtr.Zero, typeof(IShellItem).GUID, out folder);
+                    dlg.SetFolder(folder);
+                }
+                if (dlg.Show(Handle) == 0)
+                {
+                    IShellItem item;
+                    dlg.GetResult(out item);
+                    item.GetDisplayName(SigdnFileSysPath, out chosen);
+                }
+            }
+            catch { chosen = null; }
+            finally { if (dlg != null) Marshal.ReleaseComObject(dlg); }
+            if (!string.IsNullOrEmpty(chosen))
+                Post(new Dictionary<string, object> { { "type", "pickedFolder" }, { "path", chosen } });
         }
 
         // ---------- índice para el buscador ----------

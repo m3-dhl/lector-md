@@ -159,19 +159,35 @@ button.icon.xs svg { width: 13px; height: 13px; }
 .place .ico { stroke: #c89b3c; fill: color-mix(in srgb, #c89b3c 22%, transparent); }
 .place.pinned .ico { stroke: var(--accent); fill: color-mix(in srgb, var(--accent) 16%, transparent); }
 
-/* carpeta mostrada: migas + acciones */
-.tree-head {
-  display: flex; align-items: center; gap: 1px;
-  padding: 0 0 6px; margin-bottom: 4px; border-bottom: 1px solid var(--line);
+/* carpeta mostrada: cabecera con acciones + barra de dirección como la del Explorador */
+.section-bar { display: flex; align-items: center; gap: 1px; }
+.section-bar .section-head { flex: 1; width: auto; }
+.section-title { flex: 1; padding: 4px 4px 5px 2px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.locbar {
+  display: flex; align-items: center; gap: 2px; height: 32px; margin: 2px 0 6px; padding: 0 4px 0 3px;
+  border: 1px solid var(--line); border-radius: 7px; background: var(--bg);
 }
-.crumbs { flex: 1; min-width: 0; display: flex; align-items: center; overflow-x: auto; scrollbar-width: none; white-space: nowrap; font-size: 13px; }
+.locbar:hover, .locbar:focus-within { border-color: color-mix(in srgb, var(--muted) 55%, var(--line)); }
+.locbar #treeUp { border-right: 1px solid var(--line); border-radius: 5px 0 0 5px; width: 26px; margin-right: 2px; }
+.crumbs { flex: 1; min-width: 0; display: flex; align-items: center; overflow-x: auto; scrollbar-width: none; white-space: nowrap; font-size: 12.5px; }
 .crumbs::-webkit-scrollbar { display: none; }
 .crumbs.clipped { -webkit-mask-image: linear-gradient(to right, transparent, #000 18px); mask-image: linear-gradient(to right, transparent, #000 18px); }
-.crumb { flex: none; border: 0; background: none; font: inherit; color: var(--muted); padding: 3px 4px; border-radius: 5px; }
+.crumb { flex: none; border: 0; background: none; font: inherit; color: var(--fg); padding: 3px 5px; border-radius: 5px; }
 button.crumb { cursor: pointer; }
-button.crumb:hover { background: var(--soft); color: var(--fg); }
-.crumb.current { color: var(--fg); font-weight: 600; }
-.crumbs .sep { flex: none; color: var(--muted); opacity: .7; padding: 0 1px; }
+button.crumb:hover { background: var(--soft); text-decoration: underline; text-underline-offset: 2px; }
+.crumb.current { font-weight: 600; }
+.crumbs .sep { flex: none; display: grid; place-items: center; width: 10px; }
+.crumbs .sep svg { width: 9px; height: 9px; fill: none; stroke: var(--muted); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.add-place {
+  display: flex; align-items: center; gap: 7px; width: 100%; margin-top: 1px; padding: 5px 8px;
+  border: 0; border-radius: 6px; background: none; cursor: pointer; font: inherit; color: var(--muted);
+}
+.add-place:hover { background: var(--soft); color: var(--accent); }
+.add-place svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.tree .enter { display: inline-flex; opacity: 0; flex: none; margin-left: auto; }
+.tree .row:hover > .enter, .tree .row:focus-within > .enter { opacity: 1; }
+.tree .enter svg { stroke-width: 2.4; }
+.tree .row > .enter:hover { opacity: 1; color: var(--accent); }
 #treePin[aria-pressed="true"] svg { fill: currentColor; }
 button.icon.sm { width: 26px; height: 26px; border-radius: 6px; }
 button.icon.sm svg { width: 15px; height: 15px; }
@@ -412,3 +428,4 @@ kbd {
 .start-recent svg { width: 16px; height: 16px; flex: none; fill: none; stroke: var(--muted); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .start-recent .label { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .start-recent .where { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
+#placesList[hidden] + .add-place { display: none; }

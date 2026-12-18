@@ -86,6 +86,8 @@
   const ICON_FOLDER = '<svg class="ico" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
   const ICON_STAR = '<svg class="ico" viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.8l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg>';
   const ICON_FILE = '<svg class="ico" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg>';
+  const ICON_ENTER = '<svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
+  const ICON_SEP = '<svg viewBox="0 0 12 12"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg>';
   const ICON_X = '<svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg>';
   const normPath = (p) => String(p || '').toLowerCase().replace(/\\+$/, '');
   const baseName = (p) => { const s = String(p || '').replace(/\\+$/, ''); return s.slice(s.lastIndexOf('\\') + 1) || s; };
@@ -155,8 +157,14 @@
         li.dataset.path = dir.path;
         li.setAttribute('role', 'treeitem');
         li.setAttribute('aria-expanded', 'false');
-        const row = makeRow(ICON_DIR, dir.name, dir.path + '\nDoble clic: mostrar solo esta carpeta');
-        row.addEventListener('click', () => toggle(li));
+        const row = makeRow(ICON_DIR, dir.name, dir.path);
+        const enter = document.createElement('button');
+        enter.type = 'button';
+        enter.className = 'icon xs enter';
+        enter.title = 'Entrar en «' + dir.name + '» (o doble clic en la carpeta)';
+        enter.innerHTML = ICON_ENTER;
+        row.appendChild(enter);
+        row.addEventListener('click', (e) => { if (e.target.closest('.enter')) go(dir.path); else toggle(li); });
         row.addEventListener('dblclick', (e) => { e.preventDefault(); go(dir.path); });
         const sub = document.createElement('ul');
         sub.setAttribute('role', 'group');
@@ -208,7 +216,7 @@
       let acc = head.replace(/\\$/, '');
       for (const s of rest.filter(Boolean)) { acc += '\\' + s; segs.push({ name: s, path: acc }); }
       segs.forEach((s, i) => {
-        if (i) { const sep = document.createElement('span'); sep.className = 'sep'; sep.textContent = '›'; sep.setAttribute('aria-hidden', 'true'); box.appendChild(sep); }
+        if (i) { const sep = document.createElement('span'); sep.className = 'sep'; sep.innerHTML = ICON_SEP; sep.setAttribute('aria-hidden', 'true'); box.appendChild(sep); }
         const last = i === segs.length - 1;
         const el = document.createElement(last ? 'span' : 'button');
         el.className = last ? 'crumb current' : 'crumb';
@@ -228,6 +236,9 @@
       parent = d.parent;
       store.set('treeRoot', root);
       crumbs(root);
+      const up = $('treeUp');
+      up.disabled = !parent;
+      setLabel(up, parent ? 'Subir a «' + baseName(parent) + '»' : 'Ya estás en la raíz de la unidad');
       fill(ul, d);
       markOpen();
       places.mark();
@@ -368,11 +379,19 @@
     }
 
     function onPlaces(m) { fixed = Array.isArray(m.items) ? m.items : []; render(); }
+    // Carpeta elegida en el diálogo de Windows: se fija (si no lo estaba) y se muestra.
+    function onPicked(m) {
+      if (!m.path) return;
+      if (!isPinned(m.path) && !fixed.some((f) => normPath(f.path) === normPath(m.path))) toggle(m.path);
+      tree.go(m.path);
+    }
     render();
-    return { onPlaces, toggle, mark };
+    return { onPlaces, onPicked, toggle, mark };
   })();
   foldable('placesHead', 'placesList', 'placesOpen');
   $('treePin').addEventListener('click', () => places.toggle(tree.root));
+  $('placeAdd').addEventListener('click', () => send({ type: 'pickFolder', path: tree.root || '' }));
+  $('treeUp').addEventListener('click', () => { if (tree.parent) tree.go(tree.parent); });
 
   /* ---------------- recientes ---------------- */
   const recentList = $('recentList');
@@ -1466,6 +1485,7 @@
       if (m && m.type === 'doc') render(m);
       else if (m && (m.type === 'dir' || m.type === 'index')) onReply(m);
       else if (m && m.type === 'places') places.onPlaces(m);
+      else if (m && m.type === 'pickedFolder') places.onPicked(m);
       else if (m && m.type === 'recent') onRecent(m);
       else if (m && m.type === 'saved') onSaved(m);
       else if (m && m.type === 'saveTab') save(tabs.get(m.tab), m.then);
