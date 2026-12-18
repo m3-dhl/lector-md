@@ -80,31 +80,63 @@
   });
 
   /* ---------------- árbol de carpetas ---------------- */
+  // Biblioteca: buscador arriba, Lugares (fijados + Documentos/Escritorio), Recientes y la carpeta activa.
   const ICON_DIR = '<svg class="chev" viewBox="0 0 12 12"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg>' +
     '<svg class="ico" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
+  const ICON_FOLDER = '<svg class="ico" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
+  const ICON_STAR = '<svg class="ico" viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.8l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg>';
   const ICON_FILE = '<svg class="ico" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg>';
+  const ICON_X = '<svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg>';
+  const normPath = (p) => String(p || '').toLowerCase().replace(/\\+$/, '');
+  const baseName = (p) => { const s = String(p || '').replace(/\\+$/, ''); return s.slice(s.lastIndexOf('\\') + 1) || s; };
+
+  // Fecha corta y tranquila: hora si es de hoy, "ayer", "hace 3 d", "12 nov", "nov 2024".
+  function when(ms) {
+    if (!ms) return '';
+    const d = new Date(ms), now = new Date(), day = 864e5;
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    if (ms >= today) return d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+    if (ms >= today - day) return 'ayer';
+    const days = Math.ceil((today - ms) / day);
+    if (days < 7) return 'hace ' + days + ' d';
+    return d.toLocaleDateString('es-ES', d.getFullYear() === now.getFullYear()
+      ? { day: 'numeric', month: 'short' } : { month: 'short', year: 'numeric' });
+  }
+
+  // Petición a la app con respuesta por número (listDir, index).
+  const waiting = new Map();
+  let reqN = 0;
+  function ask(type, path, fallback, ms) {
+    return new Promise((resolve) => {
+      const req = String(++reqN);
+      waiting.set(req, resolve);
+      send({ type, path, req });
+      setTimeout(() => { if (waiting.delete(req)) resolve(fallback); }, ms);
+    });
+  }
+  const streams = new Map(); // respuestas por tandas (índice del buscador)
+  function onReply(m) {
+    const s = streams.get(m.req);
+    if (s) { s(m); return; }
+    const r = waiting.get(m.req);
+    if (r) { waiting.delete(m.req); r(m); }
+  }
+
+  function makeRow(iconHtml, label, title) {
+    const row = document.createElement('div');
+    row.className = 'row';
+    row.tabIndex = 0;
+    if (title) row.title = title;
+    row.innerHTML = iconHtml + '<span class="label"></span>';
+    row.querySelector('.label').textContent = label;
+    return row;
+  }
 
   const tree = (() => {
     const ul = $('tree');
-    const waiting = new Map();
-    let root = null, parent = null, reqN = 0, busy = Promise.resolve();
-    const norm = (p) => String(p || '').toLowerCase().replace(/\\+$/, '');
-    const inside = (p, dir) => { const a = norm(p), b = norm(dir); return a === b || a.startsWith(b + '\\'); };
-
-    function list(path) {
-      return new Promise((resolve) => {
-        const req = String(++reqN);
-        waiting.set(req, resolve);
-        send({ type: 'listDir', path, req });
-        setTimeout(() => {
-          if (waiting.delete(req)) resolve({ path, name: path, error: true, dirs: [], files: [] });
-        }, 20000);
-      });
-    }
-    function onDir(m) {
-      const r = waiting.get(m.req);
-      if (r) { waiting.delete(m.req); r(m); }
-    }
+    let root = null, parent = null, busy = Promise.resolve();
+    const inside = (p, dir) => { const a = normPath(p), b = normPath(dir); return a === b || a.startsWith(b + '\\'); };
+    const list = (path) => ask('listDir', path, { path, name: path, error: true, dirs: [], files: [] }, 20000);
 
     function note(container, text) {
       const li = document.createElement('li');
@@ -123,15 +155,11 @@
         li.dataset.path = dir.path;
         li.setAttribute('role', 'treeitem');
         li.setAttribute('aria-expanded', 'false');
-        const row = document.createElement('div');
-        row.className = 'row';
-        row.tabIndex = 0;
-        row.title = dir.path;
-        row.innerHTML = ICON_DIR + '<span class="label"></span>';
-        row.querySelector('.label').textContent = dir.name;
+        const row = makeRow(ICON_DIR, dir.name, dir.path + '\nDoble clic: mostrar solo esta carpeta');
         row.addEventListener('click', () => toggle(li));
         row.addEventListener('dblclick', (e) => { e.preventDefault(); go(dir.path); });
         const sub = document.createElement('ul');
+        sub.setAttribute('role', 'group');
         sub.hidden = true;
         li.append(row, sub);
         container.appendChild(li);
@@ -141,12 +169,14 @@
         li.className = 'file';
         li.dataset.path = f.path;
         li.setAttribute('role', 'treeitem');
-        const row = document.createElement('div');
-        row.className = 'row';
-        row.tabIndex = 0;
-        row.title = f.path;
-        row.innerHTML = ICON_FILE + '<span class="label"></span>';
-        row.querySelector('.label').textContent = f.name;
+        const stamp = f.mtime ? new Date(f.mtime).toLocaleString('es-ES', { dateStyle: 'long', timeStyle: 'short' }) : '';
+        const row = makeRow(ICON_FILE, f.name, f.path + (stamp ? '\nModificado: ' + stamp : ''));
+        if (f.mtime) {
+          const w = document.createElement('span');
+          w.className = 'where';
+          w.textContent = when(f.mtime);
+          row.appendChild(w);
+        }
         row.addEventListener('click', () => send({ type: 'openFile', path: f.path }));
         li.appendChild(row);
         container.appendChild(li);
@@ -166,26 +196,51 @@
       if (want) markOpen();
     }
 
+    // Migas: cada tramo de la ruta lleva a esa carpeta; el último es la carpeta mostrada.
+    function crumbs(path) {
+      const box = $('crumbs');
+      box.replaceChildren();
+      const p = String(path || '');
+      let head, rest;
+      if (p.startsWith('\\\\')) { const parts = p.slice(2).split('\\'); head = '\\\\' + parts.slice(0, 2).join('\\'); rest = parts.slice(2); }
+      else { const parts = p.split('\\'); head = parts[0] + '\\'; rest = parts.slice(1); }
+      const segs = [{ name: head.replace(/\\$/, ''), path: head }];
+      let acc = head.replace(/\\$/, '');
+      for (const s of rest.filter(Boolean)) { acc += '\\' + s; segs.push({ name: s, path: acc }); }
+      segs.forEach((s, i) => {
+        if (i) { const sep = document.createElement('span'); sep.className = 'sep'; sep.textContent = '›'; sep.setAttribute('aria-hidden', 'true'); box.appendChild(sep); }
+        const last = i === segs.length - 1;
+        const el = document.createElement(last ? 'span' : 'button');
+        el.className = last ? 'crumb current' : 'crumb';
+        el.textContent = s.name;
+        if (last) el.setAttribute('aria-current', 'location');
+        else { el.type = 'button'; el.title = 'Ir a ' + s.path; el.addEventListener('click', () => go(s.path)); }
+        box.appendChild(el);
+      });
+      box.title = p;
+      requestAnimationFrame(() => { box.scrollLeft = box.scrollWidth; box.classList.toggle('clipped', box.scrollWidth > box.clientWidth); });
+    }
+
     async function setRoot(path) {
       let d = await list(path);
       if (d.error && path) d = await list('');
       root = d.path;
       parent = d.parent;
       store.set('treeRoot', root);
-      $('treeRoot').textContent = d.name;
-      $('treeRoot').title = d.path;
-      $('treeUp').disabled = !parent;
+      crumbs(root);
       fill(ul, d);
       markOpen();
+      places.mark();
+      finder.rootChanged();
     }
 
     // Abre la cadena de carpetas desde la raíz hasta la del documento
     async function expandTo(dir) {
       const segs = dir.replace(/\\+$/, '').slice(root.replace(/\\+$/, '').length).split('\\').filter(Boolean);
-      let container = ul, cur = norm(root);
+      let container = ul, cur = normPath(root);
       for (const seg of segs) {
         cur += '\\' + seg.toLowerCase();
-        const li = [...container.children].find((x) => x.classList.contains('dir') && norm(x.dataset.path) === cur);
+        const li = [...container.children].find((x) => x.classList.contains('dir') && normPath(x.dataset.path) === cur);
         if (!li) return false; // carpeta oculta o fuera del límite: no se llega bajando
         await toggle(li, true);
         container = li.querySelector(':scope > ul');
@@ -211,12 +266,13 @@
     }
 
     function refresh() {
+      finder.invalidate();
       busy = busy.then(async () => {
         const open = [...ul.querySelectorAll('li.dir.expanded')].map((li) => li.dataset.path)
           .sort((a, b) => a.length - b.length);
         await setRoot(root || '');
         for (const p of open) {
-          const li = [...ul.querySelectorAll('li.dir')].find((x) => norm(x.dataset.path) === norm(p));
+          const li = [...ul.querySelectorAll('li.dir')].find((x) => normPath(x.dataset.path) === normPath(p));
           if (li) await toggle(li, true);
         }
         markOpen();
@@ -226,10 +282,10 @@
 
     function markOpen() {
       const t = tabs.get(active);
-      const cur = t ? norm(t.path) : '';
-      const open = new Set([...tabs.values()].map((x) => norm(x.path)));
+      const cur = t ? normPath(t.path) : '';
+      const open = new Set([...tabs.values()].map((x) => normPath(x.path)));
       ul.querySelectorAll('li.file').forEach((li) => {
-        const p = norm(li.dataset.path);
+        const p = normPath(li.dataset.path);
         const row = li.firstElementChild;
         row.classList.toggle('current', p === cur);
         row.classList.toggle('open-doc', open.has(p));
@@ -238,41 +294,106 @@
     }
 
     return {
-      onDir, reveal, go, refresh, markOpen,
+      reveal, go, refresh, markOpen, toggle,
       get root() { return root; },
       get parent() { return parent; }
     };
   })();
 
-  /* ---------------- recientes (encima del árbol) ---------------- */
-  const recentList = $('recentList');
-  let recentOpen = store.get('recentOpen') !== '0';
-  function setRecentOpen(open) {
-    recentOpen = open;
-    $('recentHead').setAttribute('aria-expanded', String(open));
-    recentList.hidden = !open;
-    store.set('recentOpen', open ? '1' : '0');
+  /* ---------------- secciones plegables ---------------- */
+  function foldable(headId, listId, key, extra) {
+    let open = store.get(key) !== '0';
+    const set = (v) => {
+      open = v;
+      $(headId).setAttribute('aria-expanded', String(v));
+      $(listId).hidden = !v;
+      if (extra) $(extra).classList.toggle('folded', !v);
+      store.set(key, v ? '1' : '0');
+    };
+    $(headId).addEventListener('click', () => set(!open));
+    set(open);
   }
-  $('recentHead').addEventListener('click', () => setRecentOpen(!recentOpen));
-  setRecentOpen(recentOpen);
+
+  /* ---------------- lugares ---------------- */
+  const places = (() => {
+    const ul = $('placesList');
+    let fixed = [];
+    const load = () => { try { const v = JSON.parse(store.get('places') || '[]'); return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []; } catch { return []; } };
+    let pinned = load();
+    const isPinned = (p) => pinned.some((x) => normPath(x) === normPath(p));
+
+    function render() {
+      ul.replaceChildren();
+      const add = (path, name, pin) => {
+        const li = document.createElement('li');
+        li.className = 'place' + (pin ? ' pinned' : '');
+        li.dataset.path = path;
+        const row = makeRow(pin ? ICON_STAR : ICON_FOLDER, name, path);
+        if (pin) {
+          const x = document.createElement('button');
+          x.type = 'button';
+          x.className = 'icon xs forget';
+          x.title = 'Quitar de Lugares';
+          x.innerHTML = ICON_X;
+          row.appendChild(x);
+        }
+        row.addEventListener('click', (e) => {
+          if (e.target.closest('.forget')) { toggle(path); return; }
+          tree.go(path);
+        });
+        li.appendChild(row);
+        ul.appendChild(li);
+      };
+      for (const p of pinned) add(p, baseName(p), true);
+      for (const f of fixed) if (!isPinned(f.path)) add(f.path, f.name, false);
+      mark();
+    }
+
+    function mark() {
+      const r = normPath(tree.root);
+      ul.querySelectorAll('li.place').forEach((li) => li.firstElementChild.classList.toggle('current', normPath(li.dataset.path) === r));
+      const on = !!tree.root && isPinned(tree.root);
+      const b = $('treePin');
+      b.setAttribute('aria-pressed', String(on));
+      setLabel(b, on ? 'Quitar esta carpeta de Lugares' : 'Fijar esta carpeta en Lugares');
+    }
+
+    function toggle(path) {
+      if (!path) return;
+      if (isPinned(path)) pinned = pinned.filter((x) => normPath(x) !== normPath(path));
+      else pinned.push(String(path).replace(/\\+$/, '') || path);
+      store.set('places', JSON.stringify(pinned));
+      render();
+      toast(isPinned(path) ? 'Fijada en Lugares' : 'Quitada de Lugares');
+    }
+
+    function onPlaces(m) { fixed = Array.isArray(m.items) ? m.items : []; render(); }
+    render();
+    return { onPlaces, toggle, mark };
+  })();
+  foldable('placesHead', 'placesList', 'placesOpen');
+  $('treePin').addEventListener('click', () => places.toggle(tree.root));
+
+  /* ---------------- recientes ---------------- */
+  const recentList = $('recentList');
+  const RECENT_SHORT = 5;
+  let recentAll = false;
+  foldable('recentHead', 'recentList', 'recentOpen', 'recent');
+  $('recentMore').addEventListener('click', () => { recentAll = !recentAll; onRecent({ items: lastRecent }); });
 
   let lastRecent = [];
   function onRecent(m) {
     const items = Array.isArray(m.items) ? m.items : [];
     lastRecent = items;
     recentList.replaceChildren();
-    for (const it of items) {
+    const shown = recentAll ? items : items.slice(0, RECENT_SHORT);
+    for (const it of shown) {
       const li = document.createElement('li');
       li.className = 'file';
       li.dataset.path = it.path;
-      const row = document.createElement('div');
-      row.className = 'row';
-      row.tabIndex = 0;
-      row.title = it.path;
-      row.innerHTML = ICON_FILE + '<span class="label"></span><span class="where"></span>' +
-        '<button type="button" class="icon xs forget" title="Quitar de recientes">' +
-        '<svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg></button>';
-      row.querySelector('.label').textContent = it.name;
+      const row = makeRow(ICON_FILE, it.name, it.path);
+      row.insertAdjacentHTML('beforeend', '<span class="where"></span>' +
+        '<button type="button" class="icon xs forget" title="Quitar de recientes">' + ICON_X + '</button>');
       row.querySelector('.where').textContent = it.dir;
       row.addEventListener('click', (e) => {
         if (e.target.closest('.forget')) { send({ type: 'forgetRecent', path: it.path }); return; }
@@ -281,47 +402,261 @@
       li.appendChild(row);
       recentList.appendChild(li);
     }
+    const more = $('recentMore');
+    more.hidden = items.length <= RECENT_SHORT;
+    more.textContent = recentAll ? 'Mostrar menos' : 'Mostrar todos (' + items.length + ')';
     $('recent').hidden = !items.length;
     markRecent();
+    finder.refresh();
   }
 
   function markRecent() {
     const t = tabs.get(active);
-    const norm = (p) => String(p || '').toLowerCase();
-    const cur = t ? norm(t.path) : '';
-    const open = new Set([...tabs.values()].map((x) => norm(x.path)));
+    const cur = t ? normPath(t.path) : '';
+    const open = new Set([...tabs.values()].map((x) => normPath(x.path)));
     recentList.querySelectorAll('li.file').forEach((li) => {
-      const p = norm(li.dataset.path);
+      const p = normPath(li.dataset.path);
       li.firstElementChild.classList.toggle('current', p === cur);
       li.firstElementChild.classList.toggle('open-doc', open.has(p));
     });
   }
 
-  // Enter o espacio sobre una fila enfocada = clic; flechas para moverse entre filas.
+  /* ---------------- buscador ---------------- */
+  // La app manda una vez la lista de documentos bajo la carpeta activa; filtrar al escribir es local e instantáneo.
+  // Coincidencia aproximada, como el "abrir rápido" de los editores: las letras en orden, premiando el nombre,
+  // los inicios de palabra, los tramos seguidos y los documentos recientes.
+  const finder = (() => {
+    const input = $('findInput'), list = $('findList'), results = $('findResults'), browse = $('browse');
+    const MAX = 80, FRESH = 20000;
+    let index = null, sel = -1, items = [];
+
+    let force = false;
+    function invalidate() { if (index) streams.delete(index.req); index = null; force = true; }
+
+    // Pide la lista de documentos de la carpeta activa; llega por tandas y cada una vuelve a filtrar.
+    function load() {
+      const r = tree.root;
+      if (!r) return;
+      if (index && normPath(index.asked) === normPath(r) && (!index.done || Date.now() - index.at < FRESH)) return;
+      if (index) streams.delete(index.req);
+      const req = String(++reqN);
+      index = { req, asked: r, root: r, files: [], truncated: false, done: false, failed: false, at: Date.now() };
+      const mine = index;
+      streams.set(req, (m) => {
+        if (index !== mine) { streams.delete(req); return; }
+        if (m.root) mine.root = m.root;
+        for (const rel of m.files || []) {
+          const i = rel.lastIndexOf('\\');
+          const name = rel.slice(i + 1), dir = i >= 0 ? rel.slice(0, i) : '';
+          const ln = name.toLowerCase();
+          mine.files.push({ rel, name, dir, ln, stem: ln.replace(/\.[^.]+$/, ''), lp: rel.toLowerCase() });
+        }
+        mine.truncated = !!m.truncated;
+        if (m.done) { mine.done = true; mine.failed = !!m.error && !mine.files.length; mine.at = Date.now(); streams.delete(req); }
+        schedule();
+      });
+      send({ type: 'index', path: r, req, force });
+      force = false;
+    }
+
+    let pending = 0;
+    function schedule() { if (!pending) pending = requestAnimationFrame(() => { pending = 0; if (input.value.trim()) refresh(); }); }
+
+    const SEP = /[\\\s_\-.()[\]]/;
+    function fuzzy(q, t) {
+      let i = 0, s = 0, prev = -2;
+      const pos = [];
+      for (let j = 0; j < t.length && i < q.length; j++) {
+        if (t[j] !== q[i]) continue;
+        s += 1 + (j === prev + 1 ? 5 : 0) + (j === 0 || SEP.test(t[j - 1]) ? 8 : 0);
+        pos.push(j);
+        prev = j;
+        i++;
+      }
+      return i === q.length ? { s, pos } : null;
+    }
+    const span = (from, len) => Array.from({ length: len }, (_, k) => from + k);
+
+    function rank(query) {
+      const q = query.toLowerCase().replace(/\s+/g, '').replace(/\//g, '\\');
+      const recent = new Set(lastRecent.map((x) => normPath(x.path)));
+      const rootN = normPath(index.root);
+      const out = [];
+      for (const f of index.files) {
+        let m = null;
+        const at = f.ln.indexOf(q);
+        if (at >= 0) m = { s: 200 + (f.stem === q ? 100 : 0) + (at === 0 ? 60 : SEP.test(f.ln[at - 1]) ? 30 : 0) - f.ln.length * 0.5,
+          name: span(at, q.length) };
+        else {
+          const a = fuzzy(q, f.ln);
+          if (a) m = { s: 80 + a.s, name: a.pos };
+          else { const b = fuzzy(q, f.lp); if (b) m = { s: b.s, path: b.pos }; }
+        }
+        if (!m) continue;
+        m.s -= f.lp.length * 0.05 + (f.dir ? f.dir.split('\\').length : 0) * 2;
+        if (recent.has(rootN + '\\' + f.lp)) m.s += 40;
+        m.f = f;
+        out.push(m);
+      }
+      out.sort((x, y) => y.s - x.s || x.f.lp.length - y.f.lp.length);
+      return out;
+    }
+
+    // Texto con las letras encontradas resaltadas (nodos de texto: nada del nombre se interpreta como HTML).
+    function marked(el, text, pos) {
+      const set = new Set(pos || []);
+      let buf = '', hit = false;
+      const flush = () => {
+        if (!buf) return;
+        if (hit) { const b = document.createElement('b'); b.className = 'hit'; b.textContent = buf; el.appendChild(b); }
+        else el.appendChild(document.createTextNode(buf));
+        buf = '';
+      };
+      for (let i = 0; i < text.length; i++) {
+        const h = set.has(i);
+        if (h !== hit) { flush(); hit = h; }
+        buf += text[i];
+      }
+      flush();
+    }
+
+    function select(i) {
+      const rows = list.children;
+      if (!rows.length) { sel = -1; input.removeAttribute('aria-activedescendant'); return; }
+      sel = Math.max(0, Math.min(rows.length - 1, i));
+      [...rows].forEach((li, k) => li.firstElementChild.classList.toggle('sel', k === sel));
+      rows[sel].scrollIntoView({ block: 'nearest' });
+      input.setAttribute('aria-activedescendant', rows[sel].id);
+    }
+
+    function open(i) {
+      const it = items[i];
+      if (!it) return;
+      send({ type: 'openFile', path: index.root.replace(/\\+$/, '') + '\\' + it.f.rel });
+    }
+
+    function scopeText(text) { $('findScope').textContent = text; }
+
+    function refresh() {
+      const q = input.value.trim();
+      $('findClear').hidden = !input.value;
+      results.hidden = !q;
+      browse.hidden = !!q;
+      if (!q) { list.replaceChildren(); items = []; sel = -1; return; }
+      load();
+      const idx = index;
+      const where = baseName(tree.root || '') || 'la carpeta';
+      if (!idx) { scopeText('Elige una carpeta para buscar'); return; }
+      if (idx.failed) { scopeText('No se pudo buscar en ' + where); list.replaceChildren(); items = []; return; }
+      const keep = items[sel] ? items[sel].f.rel : null;
+      const ranked = rank(q);
+      items = ranked.slice(0, MAX);
+      list.replaceChildren();
+      items.forEach((m, i) => {
+        const li = document.createElement('li');
+        li.className = 'file';
+        li.id = 'find-' + i;
+        li.setAttribute('role', 'option');
+        const row = document.createElement('div');
+        row.className = 'row result';
+        row.title = idx.root.replace(/\\+$/, '') + '\\' + m.f.rel;
+        row.innerHTML = ICON_FILE + '<span class="text"><span class="label"></span><span class="path"></span></span>';
+        const dirLen = m.f.dir.length;
+        const namePos = m.name || (m.path || []).filter((p) => p > dirLen).map((p) => p - dirLen - (dirLen ? 1 : 0));
+        const dirPos = m.path ? m.path.filter((p) => p < dirLen) : [];
+        marked(row.querySelector('.label'), m.f.name, namePos);
+        if (m.f.dir) marked(row.querySelector('.path'), m.f.dir.replace(/\\/g, ' › '), dirPos.map((p) => p + 2 * (m.f.dir.slice(0, p).split('\\').length - 1)));
+        else row.querySelector('.path').textContent = 'en ' + where;
+        row.addEventListener('click', () => open(i));
+        row.addEventListener('pointermove', () => { if (sel !== i) select(i); });
+        li.appendChild(row);
+        list.appendChild(li);
+      });
+      const n = ranked.length;
+      const busy = !idx.done ? ' · buscando…' : idx.truncated ? ' (carpeta muy grande: búsqueda parcial)' : '';
+      scopeText((!n ? (idx.done ? 'Ningún documento coincide en ' + where : 'Buscando en ' + where + '…')
+        : (n > MAX ? 'Los ' + MAX + ' mejores de ' + n : n === 1 ? '1 documento' : n + ' documentos') + ' en ' + where) + (n ? busy : ''));
+      // Al llegar más resultados, la selección se queda en el mismo documento si sigue en la lista.
+      const again = keep ? items.findIndex((m) => m.f.rel === keep) : -1;
+      select(again >= 0 ? again : 0);
+    }
+
+    input.addEventListener('input', refresh);
+    input.addEventListener('focus', load);
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown') { e.preventDefault(); select(sel + 1); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); select(sel - 1); }
+      else if (e.key === 'PageDown') { e.preventDefault(); select(sel + 8); }
+      else if (e.key === 'PageUp') { e.preventDefault(); select(sel - 8); }
+      else if (e.key === 'Enter') { e.preventDefault(); open(sel); }
+      else if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (input.value) { input.value = ''; refresh(); } else input.blur();
+      }
+    });
+    $('findClear').addEventListener('click', () => { input.value = ''; refresh(); input.focus(); });
+
+    function focus() {
+      setToc(true);
+      setPane('files');
+      input.focus();
+      input.select();
+    }
+    // Otra carpeta: el índice anterior ya no vale; si hay algo escrito, se repite la búsqueda.
+    function rootChanged() { if (input.value.trim()) refresh(); }
+    return { focus, refresh: () => { if (input.value.trim()) refresh(); }, invalidate, rootChanged };
+  })();
+
+  // Teclado en el árbol y las listas: ↑↓ filas, Inicio/Fin, → abre carpeta o entra, ← la cierra o sube.
   $('paneFiles').addEventListener('keydown', (e) => {
     const row = e.target.closest('.row');
     if (!row || e.target !== row) return;
+    const rows = () => [...$('paneFiles').querySelectorAll('.row')].filter((r) => r.offsetParent);
+    const li = row.parentElement;
+    const isDir = li.classList.contains('dir');
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); row.click(); }
     else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      const rows = [...$('paneFiles').querySelectorAll('.row')].filter((r) => r.offsetParent);
-      const i = rows.indexOf(row) + (e.key === 'ArrowDown' ? 1 : -1);
-      if (rows[i]) { e.preventDefault(); rows[i].focus(); }
+      const all = rows(), i = all.indexOf(row) + (e.key === 'ArrowDown' ? 1 : -1);
+      if (all[i]) { e.preventDefault(); all[i].focus(); }
+    }
+    else if (e.key === 'Home' || e.key === 'End') {
+      const all = rows();
+      e.preventDefault();
+      (e.key === 'Home' ? all[0] : all[all.length - 1]).focus();
+    }
+    else if (e.key === 'ArrowRight' && isDir) {
+      e.preventDefault();
+      if (!li.classList.contains('expanded')) tree.toggle(li, true);
+      else { const first = li.querySelector(':scope > ul > li > .row'); if (first) first.focus(); }
+    }
+    else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      if (isDir && li.classList.contains('expanded')) tree.toggle(li, false);
+      else { const up = li.parentElement.closest('li.dir'); if (up) up.firstElementChild.focus(); }
+    }
+    else if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey && /\S/.test(e.key)) {
+      // Empezar a escribir sobre el árbol lleva al buscador.
+      e.preventDefault();
+      const input = $('findInput');
+      input.value = e.key;
+      input.focus();
+      input.dispatchEvent(new Event('input'));
     }
   });
 
   function syncTree() {
     if (pane !== 'files' || !sideOpen()) return;
     const t = tabs.get(active);
-    if (t) tree.reveal(t.path, t.dir, false);
+    if (t && t.path) tree.reveal(t.path, t.dir, false);
     else if (!tree.root) tree.go(store.get('treeRoot') || '');
   }
 
-  $('treeUp').addEventListener('click', () => { if (tree.parent) tree.go(tree.parent); });
   $('treeRefresh').addEventListener('click', () => tree.refresh());
   $('treeExplore').addEventListener('click', () => { if (tree.root) send({ type: 'explore', path: tree.root }); });
   $('treeLocate').addEventListener('click', () => {
     const t = tabs.get(active);
-    if (t) tree.reveal(t.path, t.dir, true);
+    if (t && t.path) tree.reveal(t.path, t.dir, true);
   });
 
   function slugify(text, used) {
@@ -1045,7 +1380,8 @@
   /* ---------------- teclado ---------------- */
   addEventListener('keydown', (e) => {
     const k = e.key.toLowerCase();
-    if (e.ctrlKey && k === 'o') { e.preventDefault(); send({ type: 'open' }); }
+    if (e.ctrlKey && e.shiftKey && k === 'o') { e.preventDefault(); finder.focus(); }
+    else if (e.ctrlKey && k === 'o') { e.preventDefault(); send({ type: 'open' }); }
     else if (e.ctrlKey && k === 'b') { e.preventDefault(); toggleToc(); }
     else if (k === 'f5' || (e.ctrlKey && k === 'r')) { e.preventDefault(); if (active !== null) send({ type: 'reload', tab: active }); }
     else if (e.altKey && k === 'arrowleft') { e.preventDefault(); goBack(); }
@@ -1128,7 +1464,8 @@
     host.addEventListener('message', (e) => {
       const m = e.data;
       if (m && m.type === 'doc') render(m);
-      else if (m && m.type === 'dir') tree.onDir(m);
+      else if (m && (m.type === 'dir' || m.type === 'index')) onReply(m);
+      else if (m && m.type === 'places') places.onPlaces(m);
       else if (m && m.type === 'recent') onRecent(m);
       else if (m && m.type === 'saved') onSaved(m);
       else if (m && m.type === 'saveTab') save(tabs.get(m.tab), m.then);

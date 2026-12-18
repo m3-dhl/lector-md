@@ -50,29 +50,56 @@
   </div>
 
   <div class="pane" id="paneFiles" role="tabpanel" hidden>
-    <section id="recent" hidden>
-      <button type="button" id="recentHead" class="section-head" aria-expanded="true" aria-controls="recentList">
-        <svg class="chev" viewBox="0 0 12 12"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg>Recientes
+    <div class="find">
+      <svg class="find-ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>
+      <input id="findInput" type="text" spellcheck="false" autocomplete="off" placeholder="Buscar documentos"
+        aria-label="Buscar documentos por nombre" aria-controls="findList" aria-autocomplete="list">
+      <button type="button" class="icon xs" id="findClear" title="Borrar la búsqueda (Esc)" hidden>
+        <svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></svg>
       </button>
-      <ul id="recentList" class="tree"></ul>
-    </section>
-    <div class="tree-head">
-      <button class="icon sm" id="treeUp" title="Subir a la carpeta superior">
-        <svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
-      </button>
-      <span class="tree-root" id="treeRoot"></span>
-      <button class="icon sm" id="treeLocate" title="Ir al documento abierto: despliega las carpetas hasta él y lo resalta">
-        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
-      </button>
-      <button class="icon sm" id="treeRefresh" title="Actualizar">
-        <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/></svg>
-      </button>
-      <button class="icon sm" id="treeExplore" title="Abrir en el Explorador de Windows">
-        <svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg>
-      </button>
+      <kbd class="find-key" id="findKey" title="Ir al buscador desde cualquier sitio">Ctrl+Mayús+O</kbd>
     </div>
-    <ul id="tree" class="tree" role="tree"></ul>
-    <p class="pane-empty" id="treeMsg" hidden></p>
+
+    <div id="findResults" hidden>
+      <p class="find-scope" id="findScope" aria-live="polite"></p>
+      <ul id="findList" class="tree results" role="listbox" aria-label="Resultados"></ul>
+    </div>
+
+    <div id="browse">
+      <section id="places" class="section">
+        <button type="button" id="placesHead" class="section-head" aria-expanded="true" aria-controls="placesList">
+          <svg class="chev" viewBox="0 0 12 12"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg>Lugares
+        </button>
+        <ul id="placesList" class="tree"></ul>
+      </section>
+
+      <section id="recent" class="section" hidden>
+        <button type="button" id="recentHead" class="section-head" aria-expanded="true" aria-controls="recentList">
+          <svg class="chev" viewBox="0 0 12 12"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg>Recientes
+        </button>
+        <ul id="recentList" class="tree"></ul>
+        <button type="button" class="more" id="recentMore" hidden></button>
+      </section>
+
+      <section id="folder" class="section">
+        <div class="tree-head">
+          <div class="crumbs" id="crumbs" role="navigation" aria-label="Carpeta mostrada"></div>
+          <button class="icon sm" id="treePin" title="Fijar esta carpeta en Lugares" aria-pressed="false">
+            <svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.8l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg>
+          </button>
+          <button class="icon sm" id="treeLocate" title="Ir al documento abierto: despliega las carpetas hasta él y lo resalta">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
+          </button>
+          <button class="icon sm" id="treeRefresh" title="Actualizar">
+            <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/></svg>
+          </button>
+          <button class="icon sm" id="treeExplore" title="Abrir en el Explorador de Windows">
+            <svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg>
+          </button>
+        </div>
+        <ul id="tree" class="tree" role="tree" aria-label="Carpetas y documentos"></ul>
+      </section>
+    </div>
   </div>
 </nav>
 

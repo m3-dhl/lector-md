@@ -17,7 +17,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: System.Reflection.AssemblyTitle("Lector MD")]
 [assembly: System.Reflection.AssemblyProduct("Lector MD")]
-[assembly: System.Reflection.AssemblyVersion("1.8.3.0")]
+[assembly: System.Reflection.AssemblyVersion("1.9.0.0")]
 
 namespace MdLector
 {
@@ -491,6 +491,7 @@ namespace MdLector
                     ready = true;
                     if (!sessionRestored) { sessionRestored = true; RestoreSession(pending.Count == 0); }
                     SendRecent();
+                    SendPlaces();
                     foreach (string p in pending) OpenPath(p, null, null);
                     pending.Clear();
                     break;
@@ -525,6 +526,7 @@ namespace MdLector
                     if (tab != null && tab.Path != null) Explorer("/select,\"" + tab.Path + "\"");
                     break;
                 case "listDir": SendDir(Str(msg, "path"), Str(msg, "req")); break;
+                case "index": SendIndex(Str(msg, "path"), Str(msg, "req"), Str(msg, "force") == "True"); break;
                 case "openFile":
                     string of = Str(msg, "path");
                     if (IsMarkdown(of)) OpenPath(of, null, null);
@@ -776,6 +778,145 @@ namespace MdLector
                 });
         }
 
+        static readonly DateTime Epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+        // Lugares fijos del panel (las carpetas que fija el usuario las guarda la página).
+        void SendPlaces()
+        {
+            var items = new List<object>();
+            var known = new[] {
+                Tuple.Create(Environment.SpecialFolder.MyDocuments, "Documentos"),
+                Tuple.Create(Environment.SpecialFolder.DesktopDirectory, "Escritorio") };
+            foreach (var k in known)
+            {
+                string p = Environment.GetFolderPath(k.Item1);
+                if (!string.IsNullOrEmpty(p)) items.Add(new Dictionary<string, object> { { "name", k.Item2 }, { "path", p } });
+            }
+            Post(new Dictionary<string, object> { { "type", "places" }, { "items", items } });
+        }
+
+        // ---------- índice para el buscador ----------
+        // Rutas relativas de los documentos Markdown bajo una carpeta, por niveles (lo cercano primero), enviadas
+        // por tandas para que los primeros resultados salgan enseguida. La página filtra sobre esta lista al escribir.
+        // Con límites de cantidad, profundidad y tiempo, y una caché breve por carpeta.
+        const int MaxIndexFiles = 20000, MaxIndexScanned = 400000, MaxIndexDepth = 12, MaxIndexMs = 6000;
+        const int IndexFreshMs = 60000;
+        static readonly HashSet<string> SkipDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            { "node_modules", "bin", "obj", "target", "build", "dist", "out", "vendor", "packages", "bower_components",
+              "__pycache__", "venv", "site-packages", "coverage", "AppData" };
+
+        class IndexCache { public string Root; public List<string> Files; public bool Truncated; public DateTime At; }
+        readonly Dictionary<string, IndexCache> indexCache = new Dictionary<string, IndexCache>(StringComparer.OrdinalIgnoreCase);
+
+        void SendIndex(string path, string req, bool force)
+        {
+            string key;
+            try { key = Path.GetFullPath(string.IsNullOrEmpty(path) ? "." : path).TrimEnd('\\'); } catch { key = path ?? ""; }
+            IndexCache hit;
+            if (!force && indexCache.TryGetValue(key, out hit) && (DateTime.UtcNow - hit.At).TotalMilliseconds < IndexFreshMs)
+            {
+                PostIndex(req, hit.Root, hit.Files, hit.Truncated, true, null);
+                return;
+            }
+            Task.Run(() =>
+            {
+                var all = new List<string>();
+                BuildIndex(path, (root, chunk, truncated, done, error) =>
+                {
+                    all.AddRange(chunk);
+                    string json = IndexJson(req, root, chunk, truncated, done, error);
+                    try
+                    {
+                        BeginInvoke((Action)(() =>
+                        {
+                            if (done && error == null)
+                                indexCache[key] = new IndexCache { Root = root, Files = all, Truncated = truncated, At = DateTime.UtcNow };
+                            if (web.CoreWebView2 != null) web.CoreWebView2.PostWebMessageAsJson(json);
+                        }));
+                    }
+                    catch (InvalidOperationException) { }
+                });
+            });
+        }
+
+        static string IndexJson(string req, string root, List<string> files, bool truncated, bool done, string error)
+        {
+            var data = new Dictionary<string, object> { { "type", "index" }, { "req", req }, { "root", root ?? "" },
+                { "files", files }, { "truncated", truncated }, { "done", done } };
+            if (error != null) data["error"] = error;
+            return new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(data);
+        }
+
+        void PostIndex(string req, string root, List<string> files, bool truncated, bool done, string error)
+        {
+            if (web.CoreWebView2 != null) web.CoreWebView2.PostWebMessageAsJson(IndexJson(req, root, files, truncated, done, error));
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern IntPtr FindFirstFileEx(string name, int infoLevel, out WIN32_FIND_DATA data, int searchOp, IntPtr filter, int flags);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        static extern bool FindNextFile(IntPtr h, out WIN32_FIND_DATA data);
+        const int FindExInfoBasic = 1, FindExSearchNameMatch = 0, FindFirstExLargeFetch = 2;
+
+        // Recorrido con la API de Windows (sin crear un objeto por entrada y pidiendo los datos por lotes):
+        // bastante más rápido que DirectoryInfo en árboles grandes. emit(root, nuevos, truncado, terminado, error).
+        static void BuildIndex(string path, Action<string, List<string>, bool, bool, string> emit)
+        {
+            var chunk = new List<string>();
+            string root = path;
+            bool truncated = false;
+            try
+            {
+                if (string.IsNullOrEmpty(path)) path = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+                root = Path.GetFullPath(path);
+                string prefix = root.TrimEnd('\\') + "\\";
+                var clock = Stopwatch.StartNew();
+                long nextEmit = 150;
+                var queue = new Queue<KeyValuePair<string, int>>();
+                queue.Enqueue(new KeyValuePair<string, int>(prefix, 0));
+                int scanned = 0, found = 0;
+                while (queue.Count > 0)
+                {
+                    if (found >= MaxIndexFiles || scanned >= MaxIndexScanned || clock.ElapsedMilliseconds > MaxIndexMs)
+                    { truncated = true; break; }
+                    var cur = queue.Dequeue();
+                    WIN32_FIND_DATA d;
+                    IntPtr h = FindFirstFileEx(cur.Key + "*", FindExInfoBasic, out d, FindExSearchNameMatch, IntPtr.Zero, FindFirstExLargeFetch);
+                    if (h == new IntPtr(-1)) continue; // sin acceso: se sigue con las demás
+                    try
+                    {
+                        do
+                        {
+                            scanned++;
+                            string name = d.cFileName;
+                            var a = (FileAttributes)d.dwFileAttributes;
+                            if (name == "." || name == ".." || name.StartsWith(".") || (a & FileAttributes.Hidden) != 0) continue;
+                            if ((a & FileAttributes.Directory) != 0)
+                            {
+                                if ((a & FileAttributes.System) != 0 || cur.Value >= MaxIndexDepth || SkipDirs.Contains(name)) continue;
+                                if ((a & FileAttributes.ReparsePoint) != 0 && d.dwReserved0 == ReparseTagSymlink) continue;
+                                queue.Enqueue(new KeyValuePair<string, int>(cur.Key + name + "\\", cur.Value + 1));
+                            }
+                            else if (IsMarkdown(name) && !name.EndsWith(".txt", StringComparison.OrdinalIgnoreCase))
+                            {
+                                chunk.Add((cur.Key + name).Substring(prefix.Length));
+                                if (++found >= MaxIndexFiles) break;
+                            }
+                        } while (FindNextFile(h, out d));
+                    }
+                    finally { FindClose(h); }
+                    if (clock.ElapsedMilliseconds >= nextEmit && chunk.Count > 0)
+                    {
+                        emit(root, chunk, false, false, null);
+                        chunk = new List<string>();
+                        nextEmit = clock.ElapsedMilliseconds + 300;
+                    }
+                }
+            }
+            catch (Exception e) { emit(root, chunk, truncated, true, e.Message); return; }
+            emit(root, chunk, truncated, true, null);
+        }
+
         static Dictionary<string, object> BuildDir(string path, string req)
         {
             var data = new Dictionary<string, object>();
@@ -819,7 +960,8 @@ namespace MdLector
                 }
                 mds.Sort((a, b) => StringComparer.CurrentCultureIgnoreCase.Compare(a.Name, b.Name));
                 foreach (var f in mds)
-                    files.Add(new Dictionary<string, object> { { "name", f.Name }, { "path", f.FullName } });
+                    files.Add(new Dictionary<string, object> { { "name", f.Name }, { "path", f.FullName },
+                        { "mtime", (long)(f.LastWriteTimeUtc - Epoch).TotalMilliseconds } });
             }
             catch (Exception e) { data["error"] = e.Message; }
             data["path"] = path;
