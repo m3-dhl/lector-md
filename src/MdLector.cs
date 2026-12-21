@@ -17,7 +17,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: System.Reflection.AssemblyTitle("Lector MD")]
 [assembly: System.Reflection.AssemblyProduct("Lector MD")]
-[assembly: System.Reflection.AssemblyVersion("1.9.2.0")]
+[assembly: System.Reflection.AssemblyVersion("1.10.0.0")]
 
 namespace MdLector
 {
@@ -83,7 +83,6 @@ namespace MdLector
         public string Path;
         public string Root;
         public int Retries;
-        public readonly List<string> History = new List<string>();
         public FileSystemWatcher Watcher;
         public Encoding Enc;          // codificación con la que se leyó (se respeta al guardar)
         public DateTime StampTime;    // versión del disco en la que se basa lo que ve el usuario (aviso al sobrescribir)
@@ -511,12 +510,12 @@ namespace MdLector
                 case "reload":
                     if (tab != null && tab.Path != null) LoadIntoTab(tab, tab.Path, true, null, false);
                     break;
-                case "back":
-                    if (tab != null && tab.History.Count > 0 && !unsaved.Contains(tab.Id))
+                case "goto":
+                    // Atrás/adelante entre archivos: el historial lo lleva la página; aquí solo se carga.
                     {
-                        string prev = tab.History[tab.History.Count - 1];
-                        tab.History.RemoveAt(tab.History.Count - 1);
-                        if (File.Exists(prev)) LoadIntoTab(tab, prev, false, null, true);
+                        string to = Str(msg, "path");
+                        if (tab != null && !unsaved.Contains(tab.Id) && !string.IsNullOrEmpty(to) && File.Exists(to))
+                            LoadIntoTab(tab, to, false, null, true);
                     }
                     break;
                 case "link": HandleLink(tab, Str(msg, "href"), Str(msg, "newTab") == "True"); break;
@@ -601,7 +600,6 @@ namespace MdLector
             data["dir"] = "";
             data["text"] = "";
             data["keepScroll"] = false;
-            data["canBack"] = false;
             data["hash"] = "";
             data["activate"] = true;
             data["untitled"] = true;
@@ -1101,7 +1099,6 @@ namespace MdLector
             {
                 // Con cambios sin guardar, el enlace se abre en otra pestaña para no perderlos.
                 if (unsaved.Contains(target.Id)) { OpenPath(path, null, hash); return; }
-                if (target.Path != null) target.History.Add(target.Path);
             }
             LoadIntoTab(target, path, false, hash, true);
         }
@@ -1171,7 +1168,6 @@ namespace MdLector
             data["dir"] = dir;
             data["text"] = text;
             data["keepScroll"] = keepScroll;
-            data["canBack"] = tab.History.Count > 0;
             data["hash"] = hash ?? "";
             data["activate"] = activate;
             data["missing"] = tab.Missing;

@@ -11,7 +11,7 @@
   const root = document.documentElement;
   const view = $('view'), empty = $('empty'), tocList = $('tocList'), tabsBar = $('tabs');
 
-  /** @type {Map<number, {id:number, host:string, name:string, path:string, el:HTMLElement, tabEl:HTMLElement, scroll:number, canBack:boolean}>} */
+  /** @type {Map<number, {id:number, host:string, name:string, path:string, el:HTMLElement, tabEl:HTMLElement, scroll:number, back:object[], fwd:object[]}>} */
   const tabs = new Map();
   let active = null;
   let headings = [];
@@ -728,13 +728,18 @@
   }, { passive: true });
 
   const ID_PREFIX = 'u-';
-  function scrollToId(id) {
+  /** Destino de un #ancla en la pestaña activa, o null. */
+  function findAnchor(id) {
     const t = tabs.get(active);
-    if (!t || !id) return;
+    if (!t || !id) return null;
     if (id.startsWith(ID_PREFIX) && !t.el.querySelector('#' + CSS.escape(ID_PREFIX + id))) id = id.slice(ID_PREFIX.length);
     const el = t.el.querySelector('#' + CSS.escape(ID_PREFIX + id)) || t.el.querySelector('[name="' + CSS.escape(id) + '"]');
-    if (!el) return;
-    const target = anchorTarget(el);
+    return el ? anchorTarget(el) : null;
+  }
+
+  function scrollToId(id) {
+    const target = findAnchor(id);
+    if (!target) return;
     target.scrollIntoView({ block: 'start' });
     flash(target);
   }
@@ -784,7 +789,7 @@
     tabsBar.appendChild(tabEl);
 
     // source: texto actual (con \n) · saved: lo que hay en disco · eol: fin de línea original
-    t = { id, host: '', name: '', path: '', el, tabEl, scroll: 0, canBack: false,
+    t = { id, host: '', name: '', path: '', el, tabEl, scroll: 0, back: [], fwd: [], hash: '', pending: null,
       source: '', saved: '', eol: '\n', editing: false, ta: null, dirty: false, conflict: null, timer: 0, savedAt: 0 };
     tabs.set(id, t);
     return t;
@@ -807,7 +812,7 @@
     applyEdit(t);
     scrollTo(0, t.scroll);
     document.title = t.name;
-    $('btnBack').hidden = !t.canBack;
+    updateNav();
     send({ type: 'activate', tab: id });
     tree.markOpen();
     syncTree();
@@ -840,7 +845,7 @@
     empty.hidden = false;
     buildToc(null);
     applyEdit(null);
-    $('btnBack').hidden = true;
+    updateNav();
     document.title = 'Lector MD';
     scrollTo(0, 0);
     send({ type: 'activate', tab: 0 });
@@ -1110,7 +1115,6 @@
     const navigated = !!t.path && t.path !== msg.path;
     t.base = msg.base;
     t.dir = msg.dir;
-    t.canBack = !!msg.canBack;
     if (!navigated && t.missing !== !!msg.missing) setMissing(t, msg.missing);
 
     if (!navigated && t.dirty) {
@@ -1150,12 +1154,16 @@
     }
     paint(t, text);
     if (!msg.keepScroll || navigated) t.scroll = 0;
+    const restore = navigated ? settleNav(t) : null;
+    if (navigated) t.hash = msg.hash || '';
 
     if (msg.activate || isActive) {
       activate(t.id);
       if (ratio !== null) {
         scrollTo(0, ratio * Math.max(1, root.scrollHeight - innerHeight));
         if (!msg.activate) toast('Actualizado');
+      } else if (restore) {
+        requestAnimationFrame(() => land(t, restore.entry, restore.dir));
       } else if (msg.hash) {
         requestAnimationFrame(() => scrollToId(msg.hash));
       }
@@ -1384,11 +1392,66 @@
     if (done) { e.preventDefault(); e.stopPropagation(); }
   }
 
-  function goBack() {
+  /* ---------------- historial ---------------- */
+  // Cada pestaña recuerda dónde estabas antes de cada salto (a un #ancla o a otro archivo), como un navegador:
+  // atrás te devuelve a ese punto exacto y adelante rehace el salto.
+  const HISTORY_MAX = 100;
+  const PENDING_MS = 10000; // un "goto" o enlace sin respuesta en este tiempo ya no cuenta
+
+  function here(t) {
+    return { path: t.path, scroll: active === t.id ? scrollY : t.scroll, hash: t.hash };
+  }
+
+  function pushBack(t, entry) {
+    t.back.push(entry);
+    if (t.back.length > HISTORY_MAX) t.back.shift();
+    t.fwd.length = 0;
+  }
+
+  function updateNav() {
+    const t = tabs.get(active);
+    const back = !!(t && t.back.length), fwd = !!(t && t.fwd.length);
+    $('btnBack').hidden = $('btnFwd').hidden = !(back || fwd);
+    $('btnBack').disabled = !back;
+    $('btnFwd').disabled = !fwd;
+  }
+
+  // Llega a una entrada del historial ya pintada: su posición, y al avanzar se vuelve a resaltar el destino.
+  function land(t, entry, dir) {
+    t.hash = entry.hash;
+    scrollTo(0, entry.scroll);
+    if (dir > 0 && entry.hash) { const el = findAnchor(entry.hash); if (el) flash(el); }
+  }
+
+  /** dir: -1 atrás, +1 adelante. */
+  function goHistory(dir) {
     const t = tabs.get(active);
     if (!t) return;
-    if (t.dirty) { toast('Guarda los cambios antes de volver atrás'); return; }
-    send({ type: 'back', tab: t.id });
+    const from = dir < 0 ? t.back : t.fwd;
+    const entry = from[from.length - 1];
+    if (!entry) return;
+    if (entry.path !== t.path) {
+      if (t.dirty) { toast('Guarda los cambios antes de cambiar de documento'); return; }
+      t.pending = { dir, entry, cur: here(t), at: Date.now() };
+      send({ type: 'goto', tab: t.id, path: entry.path });
+      return; // el historial se mueve cuando llega el documento
+    }
+    from.pop();
+    (dir < 0 ? t.fwd : t.back).push(here(t));
+    land(t, entry, dir);
+    updateNav();
+  }
+
+  // El documento de la pestaña cambió de archivo: si lo pidió un enlace o atrás/adelante, se apunta en el
+  // historial y se devuelve a dónde hay que llegar, {entry, dir} (null si es un salto nuevo o no se pidió).
+  function settleNav(t) {
+    const p = t.pending;
+    t.pending = null;
+    if (!p || Date.now() - p.at > PENDING_MS) return null;
+    if (!p.dir) { pushBack(t, p.cur); return null; }
+    (p.dir < 0 ? t.back : t.fwd).pop();
+    (p.dir < 0 ? t.fwd : t.back).push(p.cur);
+    return { entry: p.entry, dir: p.dir };
   }
 
   /* ---------------- enlaces ---------------- */
@@ -1401,6 +1464,8 @@
       if (newTab) return;
       let id = href.slice(1);
       try { id = decodeURIComponent(id); } catch { /* ancla mal codificada: tal cual */ }
+      const t = tabs.get(active);
+      if (t && findAnchor(id)) { pushBack(t, here(t)); t.hash = id; updateNav(); }
       scrollToId(id);
       if (a.closest('#toc') && narrow()) setToc(false);
       return;
@@ -1409,13 +1474,15 @@
     if (!t) return;
     let abs;
     try { abs = new URL(href, t.base).href; } catch { return; }
+    if (!newTab) t.pending = { dir: 0, cur: here(t), at: Date.now() };
     send({ type: 'link', tab: t.id, href: abs, newTab });
   }
   document.addEventListener('click', (e) => onLink(e, e.ctrlKey));
   document.addEventListener('auxclick', (e) => { if (e.button === 1) onLink(e, true); });
   document.addEventListener('mousedown', (e) => { if (e.button === 1 && e.target.closest('a[href]')) e.preventDefault(); });
   document.addEventListener('mouseup', (e) => {
-    if (e.button === 3 && active !== null) { e.preventDefault(); goBack(); }
+    if (e.button === 3 && active !== null) { e.preventDefault(); goHistory(-1); }
+    else if (e.button === 4 && active !== null) { e.preventDefault(); goHistory(1); }
   });
 
   /* ---------------- teclado ---------------- */
@@ -1425,7 +1492,8 @@
     else if (e.ctrlKey && k === 'o') { e.preventDefault(); send({ type: 'open' }); }
     else if (e.ctrlKey && k === 'b') { e.preventDefault(); toggleToc(); }
     else if (k === 'f5' || (e.ctrlKey && k === 'r')) { e.preventDefault(); if (active !== null) send({ type: 'reload', tab: active }); }
-    else if (e.altKey && k === 'arrowleft') { e.preventDefault(); goBack(); }
+    else if ((e.altKey && k === 'arrowleft') || k === 'browserback') { e.preventDefault(); goHistory(-1); }
+    else if ((e.altKey && k === 'arrowright') || k === 'browserforward') { e.preventDefault(); goHistory(1); }
     else if (e.ctrlKey && !e.shiftKey && k === 'e') { e.preventDefault(); toggleEdit(); }
     else if (e.ctrlKey && k === 's') { e.preventDefault(); save(tabs.get(active), '', e.shiftKey); }
     else if (e.ctrlKey && !e.shiftKey && (k === 'n' || k === 't')) { e.preventDefault(); newDoc(); }
@@ -1449,7 +1517,8 @@
   $('btnNew').addEventListener('click', newDoc);
   $('btnOpenBig').addEventListener('click', () => send({ type: 'open' }));
   $('btnNewBig').addEventListener('click', newDoc);
-  $('btnBack').addEventListener('click', goBack);
+  $('btnBack').addEventListener('click', () => goHistory(-1));
+  $('btnFwd').addEventListener('click', () => goHistory(1));
   $('btnEdit').addEventListener('click', toggleEdit);
   $('btnSave').addEventListener('click', () => save(tabs.get(active)));
   $('bar').addEventListener('dblclick', (e) => { if (e.target === $('bar') || e.target === tabsBar) newDoc(); });

@@ -83,6 +83,7 @@ button.icon {
 }
 #bar > button.icon, .tools { margin-bottom: 4px; }
 button.icon:hover { background: var(--soft); }
+button.icon:disabled { opacity: .35; pointer-events: none; }
 button.icon[aria-pressed="true"] { background: var(--soft); color: var(--accent); }
 button.icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 button.icon svg .fill { fill: currentColor; stroke: none; }
