@@ -733,7 +733,29 @@
     if (!t || !id) return;
     if (id.startsWith(ID_PREFIX) && !t.el.querySelector('#' + CSS.escape(ID_PREFIX + id))) id = id.slice(ID_PREFIX.length);
     const el = t.el.querySelector('#' + CSS.escape(ID_PREFIX + id)) || t.el.querySelector('[name="' + CSS.escape(id) + '"]');
-    if (el) el.scrollIntoView({ block: 'start' });
+    if (!el) return;
+    const target = anchorTarget(el);
+    target.scrollIntoView({ block: 'start' });
+    flash(target);
+  }
+
+  // Un ancla vacía (<a id="x"></a> en su propia línea) queda en un párrafo sin texto justo antes de lo que
+  // señala: el destino de verdad es el bloque siguiente, normalmente un título.
+  function anchorTarget(el) {
+    if (el.textContent.trim()) return el;
+    let block = el;
+    while (block.parentElement && !block.parentElement.classList.contains('md') && !block.parentElement.textContent.trim()) block = block.parentElement;
+    let next = block.nextElementSibling;
+    while (next && !next.textContent.trim() && !next.querySelector('img, svg, table')) next = next.nextElementSibling;
+    return next || el;
+  }
+
+  // Resalta un momento el destino de un salto para que la vista lo encuentre sola.
+  function flash(el) {
+    el.classList.remove('flash');
+    void el.offsetWidth; // reinicia la animación si se salta dos veces al mismo sitio
+    el.classList.add('flash');
+    el.addEventListener('animationend', () => el.classList.remove('flash'), { once: true });
   }
 
   /* ---------------- pestañas ---------------- */

@@ -327,6 +327,21 @@ kbd {
 .md input[type="checkbox"] { margin: 0 .5em 0 0; vertical-align: -1px; accent-color: var(--accent); }
 .md hr { border: 0; border-top: 1px solid var(--line); margin: 2.2em 0; }
 .md img { max-width: 100%; height: auto; border-radius: 6px; }
+/* Destino de un salto #ancla: bajo la barra fija, nunca tapado por ella, y resaltado un par de segundos. */
+.md [id], .md > * { scroll-margin-top: calc(var(--bar-h) + 20px); }
+.md .flash { animation: flash 2.8s ease-out; border-radius: 4px; }
+/* Dos parpadeos y luego se desvanece. */
+@keyframes flash {
+  0%, 9%, 22%, 31%, 44%, 55% { background-color: var(--mark); box-shadow: 0 0 0 6px var(--mark); }
+  13%, 18%, 35%, 40%, 100% { background-color: transparent; box-shadow: 0 0 0 6px transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .md .flash { animation: flash-quiet 2.8s steps(1, end); }
+  @keyframes flash-quiet {
+    0% { background-color: var(--mark); box-shadow: 0 0 0 6px var(--mark); }
+    100% { background-color: transparent; box-shadow: 0 0 0 6px transparent; }
+  }
+}
 .md mark { background: var(--mark); color: inherit; padding: 0 2px; border-radius: 3px; }
 .md blockquote {
   margin-left: 0; padding: .2em 1.1em; color: var(--muted);
